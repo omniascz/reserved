@@ -48,6 +48,41 @@ export const BookingRulesSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * Časové ceny online rezervací: příplatek (prémiové hodiny) nebo sleva
+   * (šťastné hodiny, bleskový výprodej s rozsahem dat). Viz promo-codes/pricing.ts.
+   */
+  timePriceRules: z
+    .array(
+      z
+        .object({
+          kind: z.enum(['surcharge', 'discount']),
+          name: z.string().trim().min(1).max(60),
+          days: z.array(z.number().int().min(1).max(7)).max(7).default([]),
+          from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+          to: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/),
+          percent: z.number().int().min(1).max(90),
+          serviceIds: z.array(z.string().uuid()).max(200).nullable().default(null),
+          dateFrom: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .default(null),
+          dateTo: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .default(null),
+        })
+        .refine((r) => r.from < r.to, { message: 'Čas „od“ musí být před „do“.' })
+        .refine((r) => !r.dateFrom || !r.dateTo || r.dateFrom <= r.dateTo, {
+          message: 'Datum „od“ musí být před „do“.',
+        }),
+    )
+    .max(20)
+    .default([]),
+  /** Online rezervace čekají na ruční schválení salonem (stav „pending“). */
+  requireApproval: z.boolean().default(false),
   /** Early bird sleva: rezervace aspoň X dní dopředu (online). null = vypnuto. */
   earlyBird: z
     .object({
@@ -112,6 +147,18 @@ export const LoyaltySettingsSchema = z.object({
   enabled: z.boolean().default(false),
   /** Kolik bodů klient získá za dokončenou rezervaci. 0 = nic. */
   pointsPerCompletedBooking: z.number().int().min(0).max(100000).default(0),
+  /** Razítková karta: každá dokončená návštěva = razítko, plná karta = kód na odměnu. */
+  stampCard: z
+    .object({
+      enabled: z.boolean().default(false),
+      stampsRequired: z.number().int().min(2).max(50).default(10),
+      /** Sleva odměny v % (100 = služba zdarma). */
+      rewardPercent: z.number().int().min(1).max(100).default(100),
+      /** Za které služby se razítko dává (prázdné = všechny). */
+      serviceIds: z.array(z.string().uuid()).max(200).default([]),
+    })
+    .nullable()
+    .default(null),
 });
 export type LoyaltySettings = z.infer<typeof LoyaltySettingsSchema>;
 export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = LoyaltySettingsSchema.parse({});

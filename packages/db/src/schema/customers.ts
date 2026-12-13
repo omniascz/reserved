@@ -43,6 +43,15 @@ export const customers = pgTable(
     marketingOptIn: boolean('marketing_opt_in').notNull().default(false),
     /** Zákazník je VIP / firemní / atd. — explicitní flag pro rychlou filtraci. */
     customerType: varchar('customer_type', { length: 32 }).notNull().default('regular'),
+    /** Důvěryhodný klient: online bez zálohy a bez storno poplatku. */
+    trusted: boolean('trusted').notNull().default(false),
+    /**
+     * Člen rodiny / kamarád objednaný přes hlavního klienta („Rodina a přátelé“).
+     * Kontakt se bere z hlavní karty; vlastní e-mail ani telefon nemá.
+     */
+    parentCustomerId: uuid('parent_customer_id'),
+    /** Vztah k hlavnímu klientovi: dítě, partner, rodič, kamarád, jiné. */
+    relation: varchar('relation', { length: 32 }),
     /** Volné metadata (lifecycle stav, source, custom fields). */
     metadata: jsonb('metadata').notNull().default({}),
     /** Heslo pro portal login. NULL = jen magic-link login. */

@@ -213,8 +213,22 @@ export class PublicController {
         asc(schema.employees.sortOrder),
         asc(schema.employees.lastName),
       );
+      // Hodnocení holiče ze zveřejněných recenzí (zákazník vybírá podle něj).
+      const ratings = await tx
+        .select({
+          employeeId: schema.reviews.employeeId,
+          avg: sql<string>`round(avg(${schema.reviews.rating}), 1)`,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(schema.reviews)
+        .where(and(eq(schema.reviews.tenantId, tenant.id), eq(schema.reviews.status, 'published')))
+        .groupBy(schema.reviews.employeeId);
+      const byEmp = new Map(ratings.map((r) => [r.employeeId, r]));
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      return rows.map(({ sortOrder: _ignored, ...e }) => e);
+      return rows.map(({ sortOrder: _ignored, ...e }) => {
+        const r = byEmp.get(e.id);
+        return { ...e, rating: r ? { average: Number(r.avg), count: r.count } : null };
+      });
     });
     return { data };
   }

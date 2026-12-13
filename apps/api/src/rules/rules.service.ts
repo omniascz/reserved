@@ -178,7 +178,10 @@ export class RulesService implements OnModuleInit {
         return {
           action: 'charge_storno_fee',
           // Bez napojené brány to není chyba pravidla — jen se neúčtuje.
-          status: result.reason === 'payments_not_connected' ? 'skipped' : 'ok',
+          status:
+            result.reason === 'payments_not_connected' || result.reason === 'trusted_customer'
+              ? 'skipped'
+              : 'ok',
           data: { percent, feeHellers, charged: false, reason: result.reason },
         };
       }

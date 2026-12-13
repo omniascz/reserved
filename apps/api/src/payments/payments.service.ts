@@ -10,6 +10,7 @@
 //   - employee: nevidi platby (jen rezervace)
 //   - customer: vidi jen svoje platby (pres portal — Faze B)
 
+import { isTrustedCustomer } from '../customers/trusted.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -322,7 +323,10 @@ export class PaymentsService {
     feeHellers: number;
     reason?: string | null;
   }): Promise<
-    | { charged: false; reason: 'zero_fee' | 'booking_not_found' | 'payments_not_connected' }
+    | {
+        charged: false;
+        reason: 'zero_fee' | 'booking_not_found' | 'payments_not_connected' | 'trusted_customer';
+      }
     | {
         charged: true;
         method: 'saved_card';
@@ -365,9 +369,10 @@ export class PaymentsService {
           ),
         )
         .limit(1);
-      return b;
+      return b && { ...b, trusted: await isTrustedCustomer(tx, b.customerId) };
     });
     if (!booking) return { charged: false, reason: 'booking_not_found' };
+    if (booking.trusted) return { charged: false, reason: 'trusted_customer' };
 
     // 1. Uložená karta (Stripe) — strh bez účasti zákazníka.
     let savedCardError: { code: string; message: string } | undefined;

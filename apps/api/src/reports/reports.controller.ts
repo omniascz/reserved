@@ -1,4 +1,13 @@
-import { Controller, Get, Inject, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ReportsService } from './reports.service.js';
@@ -93,6 +102,42 @@ export class ReportsController {
         user.sub,
         user.role,
         parseFilters(from, to, branchId),
+      ),
+    };
+  }
+
+  @Get('staff-performance')
+  async staffPerformance(
+    @CurrentUser() user: AccessTokenPayload,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return {
+      data: await this.svc.staffPerformance(
+        user.tenantId,
+        user.sub,
+        user.role,
+        parseFilters(from, to, branchId),
+      ),
+    };
+  }
+
+  @Post('staff-performance/:employeeId/send')
+  @HttpCode(200)
+  async sendStaffPerformance(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return {
+      data: await this.svc.sendStaffPerformance(
+        user.tenantId,
+        user.sub,
+        user.role,
+        parseFilters(from, to),
+        employeeId,
       ),
     };
   }

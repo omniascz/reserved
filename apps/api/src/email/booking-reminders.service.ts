@@ -128,6 +128,7 @@ export class BookingRemindersService {
     const termin = String(formatTermin(input.startsAt, input.timeZone ?? 'Europe/Prague'));
     const texts: Record<string, string> = {
       booking_confirmed: `Rezervace potvrzena: ${input.tenantName}, ${input.serviceName} ${termin}. Kod: ${input.referenceCode}.`,
+      booking_pending: `Rezervace prijata: ${input.tenantName}, ${input.serviceName} ${termin}. Salon ji jeste potvrdi. Kod: ${input.referenceCode}.`,
       booking_cancelled: `Rezervace ${input.referenceCode} v ${input.tenantName} (${termin}) byla zrusena.`,
       booking_rescheduled: `Rezervace ${input.referenceCode} v ${input.tenantName} presunuta na ${termin}.`,
     };

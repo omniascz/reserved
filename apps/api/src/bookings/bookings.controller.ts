@@ -15,6 +15,8 @@ import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
 import {
   AdminCreateBookingSchema,
+  AdminGroupBookingSchema,
+  type AdminGroupBookingDto,
   CancelBookingSchema,
   RescheduleBookingSchema,
   UpdateBookingDetailsSchema,
@@ -93,6 +95,20 @@ export class BookingsController {
     @Body(new ZodValidationPipe(UpdateBookingDetailsSchema)) dto: UpdateBookingDetailsDto,
   ) {
     return { data: await this.svc.updateDetails(user.tenantId, user.sub, user.role, id, dto) };
+  }
+
+  @Post('group')
+  @HttpCode(201)
+  async createGroup(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(AdminGroupBookingSchema)) dto: AdminGroupBookingDto,
+  ) {
+    return { data: await this.svc.adminCreateGroup(user.tenantId, user.sub, user.role, dto) };
+  }
+
+  @Post(':id/approve')
+  async approve(@CurrentUser() user: AccessTokenPayload, @Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.svc.approve(user.tenantId, user.sub, user.role, id) };
   }
 
   @Post(':id/mark-no-show')

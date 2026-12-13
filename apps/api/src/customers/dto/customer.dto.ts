@@ -9,6 +9,8 @@ export const UpdateCustomerSchema = z.object({
   phone: z.string().max(32).optional().nullable(),
   customerType: z.enum(['regular', 'vip', 'corporate', 'risky', 'blocked']).optional(),
   marketingOptIn: z.boolean().optional(),
+  /** Důvěryhodný klient: online bez zálohy a bez storno poplatku. */
+  trusted: z.boolean().optional(),
 });
 export type UpdateCustomerDto = z.infer<typeof UpdateCustomerSchema>;
 

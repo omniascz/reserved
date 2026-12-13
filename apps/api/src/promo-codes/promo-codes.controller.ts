@@ -28,7 +28,13 @@ import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
 import { DbService } from '../db/db.service.js';
 import { DrizzleTenantLookup } from '../tenant/tenant-lookup.service.js';
 import { extractBookingRules } from '../settings/settings.types.js';
-import { autoDiscount, bestDiscount, promoDiscount } from './pricing.js';
+import {
+  autoDiscount,
+  bestDiscount,
+  lowestListPrice30d,
+  promoDiscount,
+  timeSurcharge,
+} from './pricing.js';
 import { findValidPromo } from './promo-lookup.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -152,6 +158,7 @@ export class PublicPricingController {
     @Query('startsAt') startsAt: string,
     @Query('priceHellers') priceRaw: string,
     @Query('code') code?: string,
+    @Query('variantId') variantId?: string,
   ) {
     const tenant = await this.tenants.bySlug(slug);
     if (!tenant)
@@ -164,7 +171,8 @@ export class PublicPricingController {
       !z.string().uuid().safeParse(serviceId).success ||
       !Number.isInteger(price) ||
       price < 0 ||
-      Number.isNaN(start.getTime())
+      Number.isNaN(start.getTime()) ||
+      (variantId !== undefined && !z.string().uuid().safeParse(variantId).success)
     ) {
       throw new BadRequestException({
         error: { code: 'INVALID_QUERY', message: 'Neplatné parametry.' },
@@ -172,20 +180,46 @@ export class PublicPricingController {
     }
     return this.db.withRlsContext(serviceContext(tenant.id), async (tx) => {
       const [t] = await tx
-        .select({ settings: schema.tenants.settings })
+        .select({ settings: schema.tenants.settings, timezone: schema.tenants.timezone })
         .from(schema.tenants)
         .where(eq(schema.tenants.id, tenant.id))
         .limit(1);
+      const rules = extractBookingRules(t?.settings);
+      const ctx = { timezone: t?.timezone ?? 'Europe/Prague', serviceId };
+      const surcharge = timeSurcharge(rules, start, ctx, price);
+      const priced = price + (surcharge?.surchargeHellers ?? 0);
       const promo = code ? await findValidPromo(tx, tenant.id, code, serviceId) : null;
       const applied = bestDiscount(
-        promo ? promoDiscount(promo, price) : null,
-        autoDiscount(extractBookingRules(t?.settings), start, new Date(), price),
+        promo ? promoDiscount(promo, priced) : null,
+        autoDiscount(rules, start, new Date(), priced, ctx),
       );
+      // Nejnižší cena za 30 dní: ceníkový pokles za 30 dní se odečte od zobrazené
+      // ceny (ta může obsahovat doplňky / cenu pracovníka, které historie nemá).
+      let lowest30dHellers: number | null = null;
+      if (applied) {
+        const [svc] = await tx
+          .select({ price: schema.services.priceHellers, metadata: schema.services.metadata })
+          .from(schema.services)
+          .where(and(eq(schema.services.id, serviceId), eq(schema.services.tenantId, tenant.id)))
+          .limit(1);
+        const variants =
+          (svc?.metadata as { variants?: Array<{ id: string; priceHellers: number }> } | null)
+            ?.variants ?? [];
+        const current = variantId
+          ? variants.find((v) => v.id === variantId)?.priceHellers
+          : svc?.price;
+        const lowest = await lowestListPrice30d(tx, serviceId, variantId ?? null, new Date());
+        if (current !== undefined && lowest !== null) {
+          lowest30dHellers = priced - Math.max(0, current - lowest);
+        }
+      }
       return {
         data: {
           codeValid: code ? !!promo : null,
+          surcharge,
           discount: applied,
-          finalPriceHellers: price - (applied?.discountHellers ?? 0),
+          lowest30dHellers,
+          finalPriceHellers: priced - (applied?.discountHellers ?? 0),
         },
       };
     });

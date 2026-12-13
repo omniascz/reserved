@@ -173,6 +173,22 @@ Pokud potřebujete cokoliv změnit, kontaktujte nás.
 
 Tým {{tenantName}}`,
   },
+  booking_pending: {
+    subject: 'Rezervace přijata, čeká na potvrzení — {{tenantName}}',
+    body: `Dobrý den {{customerName}},
+
+děkujeme za rezervaci v {{tenantName}}. Salon ji ještě musí potvrdit — jakmile
+to udělá, pošleme vám potvrzení.
+
+Detaily:
+  Služba:       {{serviceName}}
+  Zaměstnanec:  {{employeeName}}
+  Začátek:      {{startsAt}}
+  Konec:        {{endsAt}}
+  Číslo rezervace: {{referenceCode}}
+{{onlineMeetingSection}}
+Tým {{tenantName}}`,
+  },
   booking_cancelled: {
     subject: 'Vaše rezervace byla zrušena — {{tenantName}}',
     body: `Dobrý den {{customerName}},

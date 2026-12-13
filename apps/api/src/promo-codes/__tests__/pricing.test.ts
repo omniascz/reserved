@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoDiscount, bestDiscount, promoDiscount } from '../pricing.js';
+import { autoDiscount, bestDiscount, promoDiscount, timeSurcharge } from '../pricing.js';
 
 const now = new Date('2026-12-13T10:00:00Z');
 const at = (h: number) => new Date(now.getTime() + h * 3_600_000);
@@ -37,5 +37,47 @@ describe('slevový kód', () => {
     expect(bestDiscount(p, a)?.kind).toBe('last_minute');
     expect(bestDiscount(p, null)?.kind).toBe('promo');
     expect(bestDiscount(null, null)).toBeNull();
+  });
+});
+
+describe('časové ceny (příplatek, šťastné hodiny, výprodej)', () => {
+  const ctx = { timezone: 'Europe/Prague', serviceId: 'svc-1' };
+  const base = { serviceIds: null, dateFrom: null, dateTo: null };
+  const r = {
+    timePriceRules: [
+      {
+        ...base,
+        kind: 'surcharge' as const,
+        name: 'Víkend',
+        days: [6, 7],
+        from: '00:00',
+        to: '24:00',
+        percent: 20,
+      },
+      {
+        ...base,
+        kind: 'discount' as const,
+        name: 'Šťastné',
+        days: [1],
+        from: '13:00',
+        to: '15:00',
+        percent: 15,
+        serviceIds: ['svc-1'],
+      },
+    ],
+  };
+  // Pondělí 14. 12. 2026, Praha = UTC+1.
+  it('příplatek jen o víkendu, sleva jen v okně (konec okna nepatří)', () => {
+    expect(timeSurcharge(r, new Date('2026-12-19T09:00:00Z'), ctx, 40000)?.surchargeHellers).toBe(
+      8000,
+    );
+    expect(timeSurcharge(r, new Date('2026-12-14T09:00:00Z'), ctx, 40000)).toBeNull();
+    expect(
+      autoDiscount(r, new Date('2026-12-14T12:30:00Z'), now, 40000, ctx)?.discountHellers,
+    ).toBe(6000);
+    expect(autoDiscount(r, new Date('2026-12-14T14:00:00Z'), now, 40000, ctx)).toBeNull();
+    expect(
+      autoDiscount(r, new Date('2026-12-14T12:30:00Z'), now, 40000, { ...ctx, serviceId: 'jina' }),
+    ).toBeNull();
   });
 });

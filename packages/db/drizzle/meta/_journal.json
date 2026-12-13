@@ -694,6 +694,20 @@
       "when": 1797188802371,
       "tag": "0098_fotky_klienta",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797192593409,
+      "tag": "0099_historie_cen",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797192875076,
+      "tag": "0100_klienti_rodina_duvera",
+      "breakpoints": true
     }
   ]
 }

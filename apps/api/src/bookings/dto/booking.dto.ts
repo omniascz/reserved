@@ -26,11 +26,39 @@ export const ConfirmBookingSchema = z
     promoCode: z.string().trim().max(40).optional().nullable(),
     /** Volitelně přihlášený customer (z customer JWT). Zatím vždy null. */
     customerUserId: z.string().uuid().optional().nullable(),
+    /** Rezervace pro člena rodiny / kamaráda (kontakt zůstává objednavatele). */
+    forPerson: z
+      .object({
+        name: z.string().trim().min(2).max(200),
+        relation: z.enum(['child', 'partner', 'parent', 'friend', 'other']),
+      })
+      .optional()
+      .nullable(),
   })
   .refine(emailOrPhone, EMAIL_OR_PHONE);
 export type ConfirmBookingDto = z.infer<typeof ConfirmBookingSchema>;
 
 // ─── Admin DTOs ────────────────────────────────────────────────────────
+
+/** Hromadná rezervace 2–10 lidí na stejnou službu a čas (zakládá jen salon). */
+export const AdminGroupBookingSchema = z
+  .object({
+    serviceId: z.string().uuid(),
+    startsAt: z.string().datetime(),
+    /** Objednavatel — dostane jedno shrnutí za celou skupinu. */
+    organizerName: z.string().min(2).max(200),
+    organizerEmail: z.string().email().max(255).optional().nullable(),
+    organizerPhone: z.string().regex(CZ_PHONE).optional().nullable(),
+    people: z
+      .array(z.object({ name: z.string().trim().min(1).max(200), employeeId: z.string().uuid() }))
+      .min(2)
+      .max(10),
+    note: z.string().max(2000).optional().nullable(),
+  })
+  .refine((d) => !!d.organizerEmail || !!d.organizerPhone, {
+    message: 'Zadejte e-mail nebo telefon objednavatele.',
+  });
+export type AdminGroupBookingDto = z.infer<typeof AdminGroupBookingSchema>;
 
 export const AdminCreateBookingSchema = z
   .object({

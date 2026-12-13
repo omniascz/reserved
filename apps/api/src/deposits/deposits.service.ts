@@ -7,6 +7,7 @@
 // P3: dynamicDepositByRisk → zálohu vyžaduj JEN u rizikových (no-show high).
 // collectDeposit vytvoří checkout (přes existující PaymentsService) na zálohu.
 
+import { isTrustedCustomer } from '../customers/trusted.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -292,6 +293,8 @@ export class DepositsService {
         currency: service.currency,
       };
       if (base <= 0) return none;
+      // Důvěryhodný klient (i člen jeho rodiny) zálohu neplatí.
+      if (await isTrustedCustomer(tx, input.customerId)) return { ...none, trusted: true };
 
       const [t] = await tx
         .select({ settings: schema.tenants.settings })
