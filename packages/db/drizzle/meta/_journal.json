@@ -687,6 +687,13 @@
       "when": 1797185749067,
       "tag": "0097_kontaktni_zpravy",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797188802371,
+      "tag": "0098_fotky_klienta",
+      "breakpoints": true
     }
   ]
 }

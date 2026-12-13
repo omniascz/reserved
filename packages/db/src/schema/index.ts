@@ -64,4 +64,5 @@ export * from './table-reservation-tables.js';
 export * from './table-combinations.js';
 export * from './booking-waitlist.js';
 export * from './contact-messages.js';
+export * from './client-photos.js';
 export * from './promo-codes.js';
