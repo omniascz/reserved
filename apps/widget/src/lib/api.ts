@@ -135,6 +135,8 @@ export interface PublicEmployee {
   bio: string | null;
   avatarUrl: string | null;
   color: string | null;
+  /** Průměr zveřejněných recenzí (null = zatím bez hodnocení). */
+  rating?: { average: number; count: number } | null;
 }
 
 /** Volba „kdokoli volný“ ve widgetu — konkrétního pracovníka určí až výběr času. */
@@ -286,6 +288,11 @@ export async function confirmBooking(
     marketingOptIn?: boolean;
     /** Slevový kód (ověřený přes getPriceQuote). */
     promoCode?: string | null;
+    /** Rezervace pro člena rodiny / kamaráda. */
+    forPerson?: {
+      name: string;
+      relation: 'child' | 'partner' | 'parent' | 'friend' | 'other';
+    } | null;
   },
 ): Promise<BookingConfirmation> {
   const { data } = await fetchApi<{ data: BookingConfirmation }>(`/public/${slug}/bookings`, {
@@ -410,24 +417,35 @@ export async function joinWaitlist(
 
 export interface PriceQuote {
   codeValid: boolean | null;
+  /** Příplatek za termín (prémiové hodiny). */
+  surcharge: { label: string; surchargeHellers: number } | null;
   discount: {
-    kind: 'promo' | 'last_minute' | 'early_bird';
+    kind: 'promo' | 'last_minute' | 'early_bird' | 'time_discount';
     label: string;
     discountHellers: number;
   } | null;
+  /** Nejnižší cena za posledních 30 dní (jen když je sleva). */
+  lowest30dHellers: number | null;
   finalPriceHellers: number;
 }
 
 /** Náhled ceny se slevou (kód / last-minute / early bird); závazně počítá API při potvrzení. */
 export async function getPriceQuote(
   slug: string,
-  input: { serviceId: string; startsAt: string; priceHellers: number; code?: string },
+  input: {
+    serviceId: string;
+    startsAt: string;
+    priceHellers: number;
+    code?: string;
+    variantId?: string | null;
+  },
 ): Promise<PriceQuote> {
   const q = new URLSearchParams({
     serviceId: input.serviceId,
     startsAt: input.startsAt,
     priceHellers: String(input.priceHellers),
     ...(input.code ? { code: input.code } : {}),
+    ...(input.variantId ? { variantId: input.variantId } : {}),
   });
   const { data } = await fetchApi<{ data: PriceQuote }>(`/public/${slug}/pricing/quote?${q}`);
   return data;

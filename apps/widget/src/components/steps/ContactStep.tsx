@@ -24,6 +24,7 @@ export function ContactStep({
   employee,
   slot,
   hold,
+  variantId = null,
   tenantName,
   onConfirm,
   onBack,
@@ -33,6 +34,7 @@ export function ContactStep({
   employee: PublicEmployee;
   slot: AvailableSlot;
   hold: HoldResult;
+  variantId?: string | null;
   tenantName: string;
   onConfirm: (confirmation: BookingConfirmation) => void;
   onBack: () => void;
@@ -43,6 +45,11 @@ export function ContactStep({
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [marketing, setMarketing] = useState(false);
+  const [forOther, setForOther] = useState(false);
+  const [otherName, setOtherName] = useState('');
+  const [otherRelation, setOtherRelation] = useState<
+    'child' | 'partner' | 'parent' | 'friend' | 'other'
+  >('child');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
@@ -59,10 +66,15 @@ export function ContactStep({
   const [promoError, setPromoError] = useState<string | null>(null);
 
   useEffect(() => {
-    getPriceQuote(slug, { serviceId: service.id, startsAt: slot.startsAt, priceHellers: basePrice })
+    getPriceQuote(slug, {
+      serviceId: service.id,
+      startsAt: slot.startsAt,
+      priceHellers: basePrice,
+      variantId,
+    })
       .then(setQuote)
       .catch(() => setQuote(null));
-  }, [slug, service.id, slot.startsAt, basePrice]);
+  }, [slug, service.id, slot.startsAt, basePrice, variantId]);
 
   async function applyPromo() {
     setPromoError(null);
@@ -79,6 +91,7 @@ export function ContactStep({
         startsAt: slot.startsAt,
         priceHellers: basePrice,
         code,
+        variantId,
       });
       if (!q.codeValid) {
         setPromoError(t('promo.invalid'));
@@ -113,6 +126,10 @@ export function ContactStep({
         customerNote: note || null,
         marketingOptIn: marketing,
         promoCode,
+        forPerson:
+          forOther && otherName.trim().length >= 2
+            ? { name: otherName.trim(), relation: otherRelation }
+            : null,
       });
       if (referralCode && email.trim()) {
         // Neplatný doporučovací kód rezervaci neruší.
@@ -168,16 +185,31 @@ export function ContactStep({
               ) : quote?.discount ? (
                 <span data-testid="price-discounted">
                   <s className="text-slate-400 font-normal mr-1">
-                    {formatPrice(basePrice, service.currency)}
+                    {formatPrice(
+                      basePrice + (quote.surcharge?.surchargeHellers ?? 0),
+                      service.currency,
+                    )}
                   </s>
+                  {formatPrice(quote.finalPriceHellers, service.currency)}
+                </span>
+              ) : quote?.surcharge ? (
+                <span data-testid="price-surcharged">
                   {formatPrice(quote.finalPriceHellers, service.currency)}
                 </span>
               ) : (
                 `${service.priceType === 'from' ? `${t('price.from')} ` : ''}${formatPrice(basePrice, service.currency)}`
               )}
             </div>
+            {quote?.surcharge && (
+              <div className="text-xs text-amber-700">{quote.surcharge.label}</div>
+            )}
             {quote?.discount && (
               <div className="text-xs text-emerald-700">{quote.discount.label}</div>
+            )}
+            {quote?.discount && quote.lowest30dHellers !== null && (
+              <div className="text-xs text-slate-500" data-testid="lowest-30d">
+                {t('price.lowest30d')} {formatPrice(quote.lowest30dHellers, service.currency)}
+              </div>
             )}
           </div>
         </div>
@@ -242,6 +274,42 @@ export function ContactStep({
             rows={3}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+        </div>
+
+        <div className="text-sm text-slate-700 space-y-2" data-testid="for-other">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={forOther}
+              onChange={(e) => setForOther(e.target.checked)}
+            />
+            {t('contact.forOther')}
+          </label>
+          {forOther && (
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label={t('contact.otherName')}
+                placeholder={t('contact.otherName')}
+                value={otherName}
+                onChange={(e) => setOtherName(e.target.value)}
+                required
+                minLength={2}
+                className="flex-1 min-w-40 px-3 py-2 border border-slate-300 rounded-lg"
+              />
+              <select
+                aria-label={t('contact.relation')}
+                value={otherRelation}
+                onChange={(e) => setOtherRelation(e.target.value as typeof otherRelation)}
+                className="px-3 py-2 border border-slate-300 rounded-lg"
+              >
+                {(['child', 'partner', 'parent', 'friend', 'other'] as const).map((r) => (
+                  <option key={r} value={r}>
+                    {t(`relation.${r}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         <label className="flex items-start gap-2 text-sm text-slate-700">

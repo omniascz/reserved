@@ -21,6 +21,7 @@ const TYPE_LABEL: Record<string, string> = {
 
 export function CustomerLoyalty({ customerId }: { customerId: string }) {
   const [balance, setBalance] = useState(0);
+  const [stampCard, setStampCard] = useState<{ stamps: number; required: number } | null>(null);
   const [transactions, setTransactions] = useState<LoyaltyTransaction[]>([]);
   const [tierText, setTierText] = useState<string | null>(null);
   const [rewards, setRewards] = useState<LoyaltyReward[]>([]);
@@ -38,6 +39,7 @@ export function CustomerLoyalty({ customerId }: { customerId: string }) {
         listLoyaltyRewards(true),
       ]);
       setBalance(l.balance);
+      setStampCard(l.stampCard);
       setTransactions(l.transactions);
       setRewards(r);
       setTierText(
@@ -94,6 +96,16 @@ export function CustomerLoyalty({ customerId }: { customerId: string }) {
       data-testid="loyalty-panel"
     >
       <h3 className="font-semibold mb-1">Věrnostní body: {balance}</h3>
+      {stampCard && (
+        <p className="text-sm mb-2" data-testid="stamp-card">
+          Razítková karta:{' '}
+          <span aria-hidden="true">
+            {'●'.repeat(Math.min(stampCard.stamps, stampCard.required))}
+            {'○'.repeat(Math.max(0, stampCard.required - stampCard.stamps))}
+          </span>{' '}
+          {stampCard.stamps} z {stampCard.required}
+        </p>
+      )}
       {tierText && <p className="text-sm text-slate-600 mb-2">{tierText}</p>}
       {error && <p className="text-sm text-red-700 mb-2">{error}</p>}
       {info && <p className="text-sm text-emerald-700 mb-2">{info}</p>}

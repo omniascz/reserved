@@ -44,6 +44,8 @@ import {
 import { NavHeader } from '@/components/NavHeader';
 import { EmployeeColumns } from './EmployeeColumns';
 import { NewBookingModal } from './NewBookingModal';
+import { PendingApproval } from './PendingApproval';
+import { GroupBookingModal } from './GroupBookingModal';
 
 const STATUS_COLORS: Record<string, string> = {
   pending: '#fbbf24',
@@ -99,6 +101,7 @@ export default function CalendarPage() {
     null,
   );
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
+  const [groupStart, setGroupStart] = useState<Date | null>(null);
   const [employeeFilter, setEmployeeFilter] = useState<string>('all');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -436,6 +439,19 @@ export default function CalendarPage() {
           <button
             type="button"
             onClick={() => {
+              const d = new Date();
+              d.setMinutes(0, 0, 0);
+              d.setHours(d.getHours() + 1);
+              setGroupStart(d);
+            }}
+            className="border border-brand-600 text-brand-700 font-semibold px-3 py-1.5 rounded text-xs"
+            data-testid="group-booking-button"
+          >
+            + Skupina
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               // Začátek = teď (zaokrouhleno dolů na 5 min), kontakt nepovinný.
               const d = new Date();
               d.setMinutes(Math.floor(d.getMinutes() / 5) * 5, 0, 0);
@@ -590,6 +606,19 @@ export default function CalendarPage() {
           onBookingInstead={() => {
             setNewBookingStart(new Date(newBlockRange.startsAt));
             setNewBlockRange(null);
+          }}
+        />
+      )}
+
+      {groupStart && (
+        <GroupBookingModal
+          startsAt={groupStart}
+          services={services}
+          employees={employees}
+          onClose={() => setGroupStart(null)}
+          onCreated={async () => {
+            setGroupStart(null);
+            if (range) await reload(range.from, range.to);
           }}
         />
       )}
@@ -862,6 +891,14 @@ function BookingModal({
           {booking.customerNote && <Row label="Poznámka klienta" value={booking.customerNote} />}
         </dl>
 
+        <PendingApproval
+          booking={booking}
+          onApproved={() => {
+            onPaid();
+            onClose();
+          }}
+          onDecline={onCancel}
+        />
         <VisitRecords bookingId={booking.id} />
         <ClientPhotos bookingId={booking.id} />
 

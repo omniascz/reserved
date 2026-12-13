@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
+import { TimePriceRules } from './TimePriceRules';
 import {
   AdminApiError,
   clearAuth,
@@ -203,6 +204,23 @@ export default function SettingsRulesPage() {
             </Field>
           </Card>
 
+          <Card title="Schvalování rezervací">
+            <label
+              className="flex items-center gap-2 cursor-pointer"
+              data-testid="require-approval"
+            >
+              <input
+                type="checkbox"
+                checked={!!rules.requireApproval}
+                onChange={(e) => setRules({ ...rules, requireApproval: e.target.checked })}
+              />
+              <span className="text-sm font-medium">
+                Online rezervace potvrzuji ručně (termín se zablokuje, klient dostane potvrzení až
+                po schválení v kalendáři)
+              </span>
+            </label>
+          </Card>
+
           <Card title="Zálohy">
             <p className="text-xs text-slate-500">
               Výši zálohy (v % z ceny) nastavíte u každé služby. Bez propojené platební brány se
@@ -330,6 +348,18 @@ export default function SettingsRulesPage() {
               />
               %
             </div>
+          </Card>
+
+          <Card title="Příplatky a časové akce">
+            <p className="text-xs text-slate-500">
+              Příplatek se přičte k ceně termínu v daný čas. Časová sleva soutěží s ostatními
+              slevami — zákazník dostane tu výhodnější. U slevy widget ukáže i nejnižší cenu za
+              posledních 30 dní.
+            </p>
+            <TimePriceRules
+              value={rules.timePriceRules ?? []}
+              onChange={(timePriceRules) => setRules({ ...rules, timePriceRules })}
+            />
           </Card>
 
           <Card title="Připomínky před rezervací">

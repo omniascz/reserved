@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import {
   listBranches,
+  splitExtras,
   type AvailableSlot,
   type BookingConfirmation,
   type HoldResult,
@@ -182,6 +183,7 @@ export function BookingFlow({ slug, tenantName }: { slug: string; tenantName: st
               employee={state.assignedEmployee}
               slot={state.slot}
               hold={state.hold}
+              variantId={splitExtras(state.addonIds).variantId}
               tenantName={tenantName}
               onConfirm={(confirmation) => {
                 update({ confirmation });

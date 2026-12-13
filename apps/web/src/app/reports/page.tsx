@@ -4,6 +4,7 @@
 // bez obrazovky — tahle stránka je zpřístupňuje adminovi.
 
 import { FinanceReport } from './FinanceReport';
+import { StaffPerformance } from './StaffPerformance';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
@@ -139,6 +140,7 @@ export default function ReportsPage() {
           </section>
         )}
         {range && <FinanceReport from={range.from} to={range.to} />}
+        {range && <StaffPerformance from={range.from} to={range.to} />}
       </main>
     </div>
   );

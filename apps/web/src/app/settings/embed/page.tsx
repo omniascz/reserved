@@ -7,6 +7,7 @@
 //   2. Iframe s auto-resize (postMessage listener)
 //   3. Tlacitko + popup (otevre widget v novem okne)
 
+import { BookingQr } from './BookingQr';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
@@ -163,6 +164,7 @@ export default function EmbedSettingsPage() {
         </p>
 
         {/* Varianty */}
+        <BookingQr url={`${WIDGET_URL}/${slug}`} />
         <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6">
           <h2 className="font-bold text-lg mb-3">1. Vyber způsob vložení</h2>
           <div className="space-y-2">

@@ -219,7 +219,12 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
           <NoShowRiskBadge customerId={c.id} showDetails />
         </div>
 
-        <CustomerTypeAndMerge customer={c} onChanged={reload} />
+        <CustomerTypeAndMerge
+          customer={c}
+          parent={detail.parent}
+          members={detail.members}
+          onChanged={reload}
+        />
 
         <div className="grid md:grid-cols-2 gap-6">
           {/* TAGS */}

@@ -296,6 +296,30 @@ export async function markBookingNoShow(id: string): Promise<AdminBooking> {
   return data;
 }
 
+export async function approveBooking(id: string): Promise<AdminBooking> {
+  const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/approve`, {
+    method: 'POST',
+  });
+  return data;
+}
+
+/** Hromadná rezervace 2–10 lidí (každý u svého holiče, stejný čas a služba). */
+export async function createGroupBooking(input: {
+  serviceId: string;
+  startsAt: string;
+  organizerName: string;
+  organizerEmail: string | null;
+  organizerPhone: string | null;
+  people: Array<{ name: string; employeeId: string }>;
+  note: string | null;
+}): Promise<{ groupId: string; bookings: AdminBooking[] }> {
+  const { data } = await fetchApi<{ data: { groupId: string; bookings: AdminBooking[] } }>(
+    `/admin/bookings/group`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return data;
+}
+
 export async function markBookingCompleted(id: string): Promise<AdminBooking> {
   const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/mark-completed`, {
     method: 'POST',
@@ -639,7 +663,12 @@ export interface AdminCustomerDetail {
     marketingOptIn: boolean;
     country: string | null;
     metadata: Record<string, unknown>;
+    trusted: boolean;
+    relation: string | null;
   };
+  /** Rodina a přátelé: hlavní karta (u člena) a členové (u hlavního klienta). */
+  parent: { id: string; firstName: string; lastName: string } | null;
+  members: Array<{ id: string; firstName: string; lastName: string; relation: string | null }>;
   tags: AdminCustomerTag[];
   notes: AdminCustomerNote[];
   bookings: AdminCustomerBooking[];
@@ -784,7 +813,22 @@ export interface BookingRules {
   dynamicDepositByRisk: boolean;
   lastMinute: { hoursBefore: number; percent: number } | null;
   earlyBird: { daysBefore: number; percent: number } | null;
+  timePriceRules: TimePriceRule[];
+  requireApproval: boolean;
   perDayRescheduleRules: Array<{ fromDay: string; toDay: string | null }>;
+}
+
+/** Příplatek nebo sleva v určité dny/hodiny (prémiové hodiny, šťastné hodiny, výprodej). */
+export interface TimePriceRule {
+  kind: 'surcharge' | 'discount';
+  name: string;
+  days: number[];
+  from: string;
+  to: string;
+  percent: number;
+  serviceIds: string[] | null;
+  dateFrom: string | null;
+  dateTo: string | null;
 }
 
 export async function getBookingRules(): Promise<BookingRules> {
@@ -1255,6 +1299,42 @@ export interface TopEmployeeRow {
 export async function getTopEmployees(filters: ReportFilters): Promise<TopEmployeeRow[]> {
   const qs = buildReportQuery(filters);
   const { data } = await fetchApi<{ data: TopEmployeeRow[] }>(`/admin/reports/top-employees?${qs}`);
+  return data;
+}
+
+export interface StaffPerformanceRow {
+  employeeId: string;
+  name: string;
+  email: string | null;
+  bookings: number;
+  completed: number;
+  noShow: number;
+  cancelled: number;
+  revenueHellers: number;
+  avgTicketHellers: number;
+  workedMinutes: number;
+  newClients: number;
+  returningClients: number;
+  rebookRate: number;
+  rating: number | null;
+  reviewCount: number;
+}
+
+export async function getStaffPerformance(filters: ReportFilters): Promise<StaffPerformanceRow[]> {
+  const { data } = await fetchApi<{ data: StaffPerformanceRow[] }>(
+    `/admin/reports/staff-performance?${buildReportQuery(filters)}`,
+  );
+  return data;
+}
+
+export async function sendStaffPerformance(
+  employeeId: string,
+  filters: ReportFilters,
+): Promise<{ sentTo: string }> {
+  const { data } = await fetchApi<{ data: { sentTo: string } }>(
+    `/admin/reports/staff-performance/${employeeId}/send?${buildReportQuery(filters)}`,
+    { method: 'POST' },
+  );
   return data;
 }
 
@@ -3514,9 +3594,17 @@ export async function revokeCalendarConnection(id: string): Promise<void> {
 
 // ─── Věrnostní program (bod 19 plánu BARBER) ──────────────────────────
 
+export interface StampCardSettings {
+  enabled: boolean;
+  stampsRequired: number;
+  rewardPercent: number;
+  serviceIds: string[];
+}
+
 export interface LoyaltySettings {
   enabled: boolean;
   pointsPerCompletedBooking: number;
+  stampCard: StampCardSettings | null;
 }
 
 export interface LoyaltyTier {
@@ -3600,11 +3688,17 @@ export async function createLoyaltyReward(input: {
   return data;
 }
 
-export async function getCustomerLoyalty(
-  customerId: string,
-): Promise<{ balance: number; transactions: LoyaltyTransaction[] }> {
+export async function getCustomerLoyalty(customerId: string): Promise<{
+  balance: number;
+  transactions: LoyaltyTransaction[];
+  stampCard: { stamps: number; required: number; rewardsIssued: number } | null;
+}> {
   const { data } = await fetchApi<{
-    data: { balance: number; transactions: LoyaltyTransaction[] };
+    data: {
+      balance: number;
+      transactions: LoyaltyTransaction[];
+      stampCard: { stamps: number; required: number; rewardsIssued: number } | null;
+    };
   }>(`/admin/customers/${customerId}/loyalty`);
   return data;
 }
@@ -4038,7 +4132,10 @@ export const CUSTOMER_TYPE_LABEL: Record<string, string> = {
 
 export async function updateCustomer(
   id: string,
-  input: { customerType?: 'regular' | 'vip' | 'corporate' | 'risky' | 'blocked' },
+  input: {
+    customerType?: 'regular' | 'vip' | 'corporate' | 'risky' | 'blocked';
+    trusted?: boolean;
+  },
 ): Promise<void> {
   await fetchApi(`/admin/customers/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
 }

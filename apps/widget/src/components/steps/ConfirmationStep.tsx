@@ -25,6 +25,11 @@ export function ConfirmationStep({
       <div>
         <h2 className="text-2xl font-bold">{t('confirm.title')}</h2>
         <p className="text-slate-600 mt-2">{t('confirm.thanks', { tenant: tenantName })}</p>
+        {confirmation.status === 'pending' && (
+          <p className="mt-2 text-amber-700 font-medium" data-testid="pending-note">
+            {t('confirm.pending')}
+          </p>
+        )}
       </div>
 
       {serviceId && confirmation.customerEmail && (

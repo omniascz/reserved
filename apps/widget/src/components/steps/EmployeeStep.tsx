@@ -80,6 +80,12 @@ export function EmployeeStep({
                   {e.displayName ?? `${e.firstName} ${e.lastName}`}
                 </div>
                 {e.title && <div className="text-sm text-slate-500">{e.title}</div>}
+                {e.rating && (
+                  <div className="text-sm text-amber-600" data-testid="employee-rating">
+                    ★ {e.rating.average.toLocaleString('cs-CZ')}{' '}
+                    <span className="text-slate-500">({e.rating.count})</span>
+                  </div>
+                )}
               </div>
             </button>
           ))}

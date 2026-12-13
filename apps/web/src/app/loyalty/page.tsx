@@ -170,6 +170,78 @@ export default function LoyaltyPage() {
               </button>
               {saved && <span className="text-sm text-emerald-700">Uloženo.</span>}
             </div>
+            <fieldset
+              className="mt-5 border-t border-slate-200 pt-4"
+              data-testid="stamp-card-settings"
+            >
+              <legend className="font-semibold">Razítková karta</legend>
+              <p className="text-sm text-slate-500 mb-2">
+                Každá dokončená návštěva = 1 razítko. Plná karta pošle klientovi e-mailem
+                jednorázový kód na odměnu (platí 6 měsíců).
+              </p>
+              <label className="flex items-center gap-2 mb-2">
+                <input
+                  type="checkbox"
+                  checked={!!settings.stampCard?.enabled}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      stampCard: {
+                        stampsRequired: 10,
+                        rewardPercent: 100,
+                        serviceIds: [],
+                        ...settings.stampCard,
+                        enabled: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                Razítková karta zapnutá
+              </label>
+              {settings.stampCard?.enabled && (
+                <div className="flex flex-wrap gap-4 text-sm">
+                  <label>
+                    Razítek na plnou kartu{' '}
+                    <input
+                      type="number"
+                      min={2}
+                      max={50}
+                      value={settings.stampCard.stampsRequired}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          stampCard: {
+                            ...settings.stampCard!,
+                            stampsRequired: Number(e.target.value) || 10,
+                          },
+                        })
+                      }
+                      className={`${input} w-20`}
+                    />
+                  </label>
+                  <label>
+                    Odměna: sleva %{' '}
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={settings.stampCard.rewardPercent}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          stampCard: {
+                            ...settings.stampCard!,
+                            rewardPercent: Number(e.target.value) || 100,
+                          },
+                        })
+                      }
+                      className={`${input} w-20`}
+                    />
+                  </label>
+                  <span className="text-slate-500 self-center">(100 % = služba zdarma)</span>
+                </div>
+              )}
+            </fieldset>
           </form>
         )}
 
