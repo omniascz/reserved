@@ -348,6 +348,8 @@ export async function createEmployee(input: {
   isPublic?: boolean;
   acceptsOnlineBookings?: boolean;
   sortOrder?: number;
+  /** Služby, které zaměstnanec dělá — bez nich na něj nejde rezervovat. */
+  serviceIds?: string[];
 }): Promise<AdminEmployeeFull> {
   const { data } = await fetchApi<{ data: AdminEmployeeFull }>(`/admin/employees`, {
     method: 'POST',
@@ -365,6 +367,39 @@ export async function updateEmployee(
     body: JSON.stringify(input),
   });
   return data;
+}
+
+/** Služby přiřazené zaměstnanci (GET /admin/employees/:id). */
+export async function getEmployeeServiceIds(id: string): Promise<string[]> {
+  const { data } = await fetchApi<{ data: { services: Array<{ serviceId: string }> } }>(
+    `/admin/employees/${id}`,
+  );
+  return data.services.map((s) => s.serviceId);
+}
+
+export interface WorkingHoursDay {
+  /** ISO den v týdnu: 1 = pondělí … 7 = neděle. */
+  dayOfWeek: number;
+  /** HH:MM */
+  startTime: string;
+  endTime: string;
+}
+
+export async function getEmployeeSchedule(id: string): Promise<WorkingHoursDay[]> {
+  const { data } = await fetchApi<{ data: WorkingHoursDay[] }>(`/admin/employees/${id}/schedule`);
+  // DB vrací čas jako HH:MM:SS
+  return data.map((d) => ({
+    dayOfWeek: d.dayOfWeek,
+    startTime: d.startTime.slice(0, 5),
+    endTime: d.endTime.slice(0, 5),
+  }));
+}
+
+export async function setEmployeeSchedule(id: string, schedule: WorkingHoursDay[]): Promise<void> {
+  await fetchApi(`/admin/employees/${id}/schedule`, {
+    method: 'PUT',
+    body: JSON.stringify({ schedule }),
+  });
 }
 
 export async function deleteEmployee(id: string): Promise<void> {

@@ -224,7 +224,7 @@ export default function WebhooksPage() {
 
         {/* Modal: Edit / Create */}
         {editing && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <h3 className="text-lg font-bold mb-4">
                 {editing.id ? 'Upravit webhook' : 'Nový webhook'}
@@ -301,7 +301,7 @@ export default function WebhooksPage() {
 
         {/* Modal: secret po vytvoreni */}
         {createdSecret && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6">
               <h3 className="text-lg font-bold mb-2">Webhook vytvořen</h3>
               <p className="text-sm text-slate-700 mb-2">
@@ -340,7 +340,7 @@ export default function WebhooksPage() {
 
         {/* Modal: deliveries */}
         {deliveries && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <div className="flex justify-between items-start mb-4">
                 <h3 className="text-lg font-bold">Posledních 50 doručení</h3>

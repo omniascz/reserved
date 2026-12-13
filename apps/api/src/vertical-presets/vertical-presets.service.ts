@@ -63,6 +63,19 @@ export class VerticalPresetsService {
         .limit(1);
       const branchId = branch?.id ?? null;
 
+      // Stávající aktivní zaměstnanci — 1:1 služby z presetu jim rovnou přiřadíme,
+      // jinak by služba byla ve widgetu vidět, ale nešla by rezervovat.
+      const zamestnanci = await tx
+        .select({ id: schema.employees.id })
+        .from(schema.employees)
+        .where(
+          and(
+            eq(schema.employees.tenantId, tenantId),
+            eq(schema.employees.isActive, true),
+            isNull(schema.employees.deletedAt),
+          ),
+        );
+
       // 1. Služby (skip existující dle názvu).
       for (const s of preset.services) {
         const existing = await tx
@@ -80,14 +93,23 @@ export class VerticalPresetsService {
           summary.servicesSkipped++;
           continue;
         }
-        await tx.insert(schema.services).values({
-          tenantId,
-          name: s.name,
-          durationMinutes: s.durationMinutes,
-          priceHellers: s.priceHellers,
-          capacity: resolveCapacity(s.archetype, null),
-          archetype: s.archetype,
-        });
+        const capacity = resolveCapacity(s.archetype, null);
+        const [svc] = await tx
+          .insert(schema.services)
+          .values({
+            tenantId,
+            name: s.name,
+            durationMinutes: s.durationMinutes,
+            priceHellers: s.priceHellers,
+            capacity,
+            archetype: s.archetype,
+          })
+          .returning({ id: schema.services.id });
+        if (capacity === 1 && zamestnanci.length > 0) {
+          await tx
+            .insert(schema.employeeServices)
+            .values(zamestnanci.map((e) => ({ tenantId, employeeId: e.id, serviceId: svc!.id })));
+        }
         summary.servicesCreated++;
       }
 

@@ -10,9 +10,10 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { serviceContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
-import { extractNotificationSettings } from '../settings/settings.types.js';
+import { extractBookingRules, extractNotificationSettings } from '../settings/settings.types.js';
 import { cancelPendingBookingNotifications, PRE_VISIT_TEMPLATES } from './booking-notifications.js';
 import { NotificationsScheduler } from './notifications-scheduler.service.js';
+import { formatTermin } from './templates.js';
 
 export interface ReminderInput {
   tenantId: string;
@@ -42,13 +43,14 @@ export class BookingRemindersService {
       serviceContext(input.tenantId),
       async (tx) => {
         return tx
-          .select({ settings: schema.tenants.settings })
+          .select({ settings: schema.tenants.settings, timezone: schema.tenants.timezone })
           .from(schema.tenants)
           .where(eq(schema.tenants.id, input.tenantId))
           .limit(1);
       },
     );
     const settings = extractNotificationSettings(tenantRows[0]?.settings);
+    const timeZone = tenantRows[0]?.timezone ?? 'Europe/Prague';
     if (settings.reminderHoursBefore === 0) return false;
 
     const reminderTime = new Date(
@@ -64,8 +66,9 @@ export class BookingRemindersService {
       serviceName: input.serviceName,
       employeeName: input.employeeName,
       tenantName: input.tenantName,
-      startsAt: input.startsAt.toLocaleString('cs-CZ'),
-      endsAt: input.endsAt.toLocaleString('cs-CZ'),
+      startsAt: input.startsAt.toISOString(),
+      endsAt: input.endsAt.toISOString(),
+      timeZone,
       referenceCode: input.referenceCode,
       onlineMeetingUrl: input.onlineMeetingUrl,
     };
@@ -86,8 +89,8 @@ export class BookingRemindersService {
     }
     if (settings.smsEnabled && input.customerPhone) {
       const smsBody =
-        `Pripominka rezervace v ${input.tenantName}: ${input.serviceName} ${input.startsAt.toLocaleString('cs-CZ')}. ` +
-        `Kod: ${input.referenceCode}. Stornovat min ${settings.reminderHoursBefore}h predem.`;
+        `Pripominka rezervace v ${input.tenantName}: ${input.serviceName} ${String(formatTermin(input.startsAt, timeZone))}. ` +
+        `Kod: ${input.referenceCode}. Stornovat min ${extractBookingRules(tenantRows[0]?.settings).stornoLimitHours}h predem.`;
       await this.scheduler.scheduleSms({
         tenantId: input.tenantId,
         templateCode: 'booking_reminder',
