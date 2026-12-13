@@ -548,7 +548,13 @@ export class BookingsService {
         // 3. Compute times + insert
         // Délka: zadaná u rezervace > vlastní u zaměstnance > podle služby.
         const terms = await employeeServiceTerms(tx, dto.employeeId, service);
-        const addons = await resolveAddons(tx, tenantId, dto.serviceId, dto.addonIds);
+        const addons = await resolveAddons(
+          tx,
+          tenantId,
+          dto.serviceId,
+          dto.addonIds,
+          dto.variantId,
+        );
         const startsAt = new Date(dto.startsAt);
         const durationMinutes = dto.durationMinutes ?? terms.durationMinutes + addons.minutes;
         const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);

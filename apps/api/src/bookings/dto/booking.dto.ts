@@ -53,6 +53,8 @@ export const AdminCreateBookingSchema = z
     walkIn: z.boolean().default(false),
     /** Doplňky služby (prodlouží délku a přičtou cenu, pokud nejsou zadané ručně). */
     addonIds: z.array(z.string().uuid()).max(10).optional(),
+    /** Varianta služby (jinak základní délka a cena). */
+    variantId: z.string().uuid().optional().nullable(),
     /** Ručně zadaná cena v haléřích (jinak podle ceníku / holiče). */
     priceHellers: z.number().int().min(0).max(100_000_000).optional(),
   })

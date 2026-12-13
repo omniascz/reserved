@@ -8,6 +8,7 @@ import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
 import { OnboardingService } from '../onboarding/onboarding.service.js';
 import { SERVICE_ARCHETYPES, resolveCapacity } from './archetypes.js';
+import { withVariantIds } from './addons.js';
 import type {
   CreateServiceCategoryDto,
   CreateServiceDto,
@@ -195,6 +196,7 @@ export class ServicesService {
             metadata: {
               ...(dto.priceType && { priceType: dto.priceType }),
               ...(dto.bookingWindow && { bookingWindow: dto.bookingWindow }),
+              ...(dto.variants?.length && { variants: withVariantIds(dto.variants) }),
             },
           })
           .returning();
@@ -237,12 +239,17 @@ export class ServicesService {
           ...(dto.isPublic !== undefined ? { isPublic: dto.isPublic } : {}),
           ...(dto.depositPercent !== undefined ? { depositPercent: dto.depositPercent } : {}),
           // Klíče v metadata měnit jednotlivě (ostatní metadata zůstanou).
-          ...(dto.priceType !== undefined || dto.bookingWindow !== undefined
+          ...(dto.priceType !== undefined ||
+          dto.bookingWindow !== undefined ||
+          dto.variants !== undefined
             ? {
                 metadata: sql`coalesce(${schema.services.metadata}, '{}'::jsonb) || ${JSON.stringify(
                   {
                     ...(dto.priceType !== undefined && { priceType: dto.priceType }),
                     ...(dto.bookingWindow !== undefined && { bookingWindow: dto.bookingWindow }),
+                    ...(dto.variants !== undefined && {
+                      variants: dto.variants?.length ? withVariantIds(dto.variants) : null,
+                    }),
                   },
                 )}::jsonb`,
               }

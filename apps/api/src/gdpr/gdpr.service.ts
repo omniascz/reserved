@@ -93,6 +93,7 @@ const TABULKY_PODLE_ID = [
   'referral_codes',
   'reviews',
   'intake_submissions',
+  'client_photos',
   'payments',
   'customer_payment_methods',
   'customer_credit_packs',
@@ -134,6 +135,13 @@ export class GdprService {
         );
         data[tabulka] = radky(res);
       }
+      // Fotky klienta: binární data jako čitelný data: URL místo pole bajtů.
+      data['client_photos'] = (data['client_photos'] as Array<Record<string, unknown>>).map(
+        (r) => ({
+          ...r,
+          data: `data:${String(r.content_type)};base64,${Buffer.from(r.data as Uint8Array).toString('base64')}`,
+        }),
+      );
 
       // 2) Tabulky, kde zákazník figuruje JEN e-mailem (nemají customer_id).
       //    Bez nich by byl export tiše neúplný.
@@ -417,6 +425,7 @@ export class GdprService {
         'customer_notes',
         'customer_sessions',
         'intake_submissions',
+        'client_photos',
         'customer_payment_methods',
       ] as const) {
         const res = await tx.execute(

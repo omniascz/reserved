@@ -56,6 +56,19 @@ export const CreateServiceSchema = z.object({
     .refine((w) => w.from < w.to, 'Čas „od“ musí být před „do“.')
     .nullable()
     .optional(),
+  /** Varianty (např. krátké / dlouhé vlasy): vlastní délka a cena; zákazník jednu vybere. */
+  variants: z
+    .array(
+      z.object({
+        id: z.string().uuid().optional(),
+        name: z.string().trim().min(1).max(100),
+        durationMinutes: z.number().int().min(5).max(720),
+        priceHellers: z.number().int().min(0).max(100_000_000),
+      }),
+    )
+    .max(10)
+    .nullable()
+    .optional(),
 });
 export type CreateServiceDto = z.infer<typeof CreateServiceSchema>;
 

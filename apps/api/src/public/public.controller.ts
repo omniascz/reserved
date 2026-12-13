@@ -57,6 +57,8 @@ const HoldSchema = z.object({
   startsAt: z.string().datetime(),
   /** Zvolené doplňky služby (prodlouží termín a přičtou cenu). */
   addonIds: z.array(z.string().uuid()).max(10).optional(),
+  /** Zvolená varianta služby (povinná, pokud služba varianty má). */
+  variantId: z.string().uuid().optional().nullable(),
 });
 
 @Controller('public/:slug')
@@ -121,6 +123,9 @@ export class PublicController {
           priceType: sql<
             'fixed' | 'from' | 'free'
           >`coalesce(${schema.services.metadata}->>'priceType', 'fixed')`,
+          variants: sql<
+            { id: string; name: string; durationMinutes: number; priceHellers: number }[]
+          >`coalesce(nullif(${schema.services.metadata}->'variants', 'null'::jsonb), '[]'::jsonb)`,
           addons: sql<
             { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[]
           >`coalesce((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'extraMinutes', a.extra_minutes, 'extraPriceHellers', a.extra_price_hellers) ORDER BY a.sort_order, a.name) FROM service_addons a WHERE a.service_id = services.id AND a.is_active), '[]'::json)`,
@@ -223,10 +228,14 @@ export class PublicController {
     @Query('date') date: string,
     @Query('employeeId') employeeId?: string,
     @Query('addonIds') addonIdsRaw?: string,
+    @Query('variantId') variantIdRaw?: string,
   ) {
     const tenant = await this.resolveTenant(slug);
     const addonIds = (addonIdsRaw ?? '').split(',').filter(Boolean);
-    if (addonIds.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) {
+    const variantId = variantIdRaw || null;
+    if (
+      [...addonIds, ...(variantId ? [variantId] : [])].some((id) => !/^[0-9a-f-]{36}$/i.test(id))
+    ) {
       throw new BadRequestException({
         error: { code: 'ADDON_INVALID', message: 'addonIds musí být UUID oddělená čárkou.' },
       });
@@ -252,7 +261,7 @@ export class PublicController {
     });
 
     const extra = await this.dbService.withRlsContext(serviceContext(tenant.id), (tx) =>
-      resolveAddons(tx, tenant.id, serviceId, addonIds),
+      resolveAddons(tx, tenant.id, serviceId, addonIds, variantId),
     );
     const data = await this.availability.query({
       tenantId: tenant.id,
@@ -317,7 +326,7 @@ export class PublicController {
     const tenant = await this.resolveTenant(slug);
     await this.assertTenantCanAcceptBookings(tenant.id);
     const addons = await this.dbService.withRlsContext(serviceContext(tenant.id), (tx) =>
-      resolveAddons(tx, tenant.id, dto.serviceId, dto.addonIds),
+      resolveAddons(tx, tenant.id, dto.serviceId, dto.addonIds, dto.variantId, true),
     );
 
     // Termín musí být jeden z těch, které by nabídla dostupnost — dřív
