@@ -9,10 +9,31 @@ import {
   createEmployee,
   deleteEmployee,
   getAccessToken,
+  getEmployeeSchedule,
+  getEmployeeServiceIds,
   listEmployeesFull,
+  listServices,
+  setEmployeeSchedule,
   updateEmployee,
   type AdminEmployeeFull,
+  type AdminService,
+  type WorkingHoursDay,
 } from '@/lib/api';
+
+const DNY = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+
+/** Pracovní doba po dnech; index 0 = pondělí. `on: false` = volno. */
+type Tyden = Array<{ on: boolean; start: string; end: string }>;
+
+function vychoziTyden(): Tyden {
+  return DNY.map((_, i) => ({ on: i < 5, start: '09:00', end: '17:00' }));
+}
+
+function tydenZRozvrhu(rows: WorkingHoursDay[]): Tyden {
+  const t = DNY.map(() => ({ on: false, start: '09:00', end: '17:00' }));
+  for (const r of rows) t[r.dayOfWeek - 1] = { on: true, start: r.startTime, end: r.endTime };
+  return t;
+}
 
 interface FormState {
   id: string | null;
@@ -28,6 +49,8 @@ interface FormState {
   acceptsOnlineBookings: boolean;
   sortOrder: number;
   isActive: boolean;
+  serviceIds: string[];
+  tyden: Tyden;
 }
 
 const EMPTY_FORM: FormState = {
@@ -44,6 +67,8 @@ const EMPTY_FORM: FormState = {
   acceptsOnlineBookings: true,
   sortOrder: 0,
   isActive: true,
+  serviceIds: [],
+  tyden: vychoziTyden(),
 };
 
 export default function EmployeesPage() {
@@ -52,6 +77,7 @@ export default function EmployeesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<FormState | null>(null);
+  const [services, setServices] = useState<AdminService[]>([]);
 
   useEffect(() => {
     if (!getAccessToken()) router.replace('/login');
@@ -60,8 +86,9 @@ export default function EmployeesPage() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await listEmployeesFull();
+      const [data, svc] = await Promise.all([listEmployeesFull(), listServices()]);
       setEmployees(data);
+      setServices(svc);
     } catch (e) {
       if (e instanceof AdminApiError && e.status === 401) {
         clearAuth();
@@ -79,10 +106,23 @@ export default function EmployeesPage() {
   }, [reload]);
 
   function startNew() {
-    setEditing({ ...EMPTY_FORM });
+    // Nový člověk typicky dělá všechny služby — majitel jen odškrtne výjimky.
+    setEditing({ ...EMPTY_FORM, serviceIds: services.map((s) => s.id), tyden: vychoziTyden() });
   }
 
-  function startEdit(e: AdminEmployeeFull) {
+  async function startEdit(e: AdminEmployeeFull) {
+    setError(null);
+    let serviceIds: string[];
+    let rozvrh: WorkingHoursDay[];
+    try {
+      [serviceIds, rozvrh] = await Promise.all([
+        getEmployeeServiceIds(e.id),
+        getEmployeeSchedule(e.id),
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chyba');
+      return;
+    }
     setEditing({
       id: e.id,
       firstName: e.firstName,
@@ -97,6 +137,8 @@ export default function EmployeesPage() {
       acceptsOnlineBookings: e.acceptsOnlineBookings,
       sortOrder: e.sortOrder,
       isActive: e.isActive,
+      serviceIds,
+      tyden: tydenZRozvrhu(rozvrh),
     });
   }
 
@@ -116,12 +158,20 @@ export default function EmployeesPage() {
         isPublic: editing.isPublic,
         acceptsOnlineBookings: editing.acceptsOnlineBookings,
         sortOrder: editing.sortOrder,
+        serviceIds: editing.serviceIds,
       };
-      if (editing.id) {
-        await updateEmployee(editing.id, { ...payload, isActive: editing.isActive });
-      } else {
-        await createEmployee(payload);
+      const schedule: WorkingHoursDay[] = editing.tyden.flatMap((d, i) =>
+        d.on ? [{ dayOfWeek: i + 1, startTime: d.start, endTime: d.end }] : [],
+      );
+      const chyba = editing.tyden.findIndex((d) => d.on && d.start >= d.end);
+      if (chyba >= 0) {
+        setError(`${DNY[chyba]}: konec pracovní doby musí být po začátku.`);
+        return;
       }
+      const id = editing.id
+        ? (await updateEmployee(editing.id, { ...payload, isActive: editing.isActive })).id
+        : (await createEmployee(payload)).id;
+      await setEmployeeSchedule(id, schedule);
       setEditing(null);
       reload();
     } catch (e) {
@@ -169,7 +219,7 @@ export default function EmployeesPage() {
         )}
 
         {editing && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <h3 className="text-lg font-bold mb-4">
                 {editing.id ? 'Upravit zaměstnance' : 'Nový zaměstnanec'}
@@ -282,6 +332,81 @@ export default function EmployeesPage() {
                     />
                     Aktivní
                   </label>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium mb-1">Služby, které dělá</label>
+                  {services.length === 0 ? (
+                    <p className="text-sm text-slate-500">
+                      Zatím žádné služby — přidej je v Službách.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {services.map((svc) => (
+                        <label key={svc.id} className="inline-flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={editing.serviceIds.includes(svc.id)}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                serviceIds: e.target.checked
+                                  ? [...editing.serviceIds, svc.id]
+                                  : editing.serviceIds.filter((x) => x !== svc.id),
+                              })
+                            }
+                          />
+                          {svc.name}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium mb-1">Pracovní doba</label>
+                  <div className="space-y-1">
+                    {editing.tyden.map((d, i) => {
+                      const zmen = (patch: Partial<Tyden[number]>) =>
+                        setEditing({
+                          ...editing,
+                          tyden: editing.tyden.map((x, j) => (j === i ? { ...x, ...patch } : x)),
+                        });
+                      return (
+                        <div key={DNY[i]} className="flex items-center gap-3 text-sm">
+                          <label className="inline-flex items-center gap-2 w-16">
+                            <input
+                              type="checkbox"
+                              checked={d.on}
+                              onChange={(e) => zmen({ on: e.target.checked })}
+                            />
+                            {DNY[i]}
+                          </label>
+                          {d.on ? (
+                            <>
+                              <input
+                                type="time"
+                                aria-label={`${DNY[i]} od`}
+                                value={d.start}
+                                onChange={(e) => zmen({ start: e.target.value })}
+                                className="border border-slate-300 rounded px-2 py-1"
+                              />
+                              <span>–</span>
+                              <input
+                                type="time"
+                                aria-label={`${DNY[i]} do`}
+                                value={d.end}
+                                onChange={(e) => zmen({ end: e.target.value })}
+                                className="border border-slate-300 rounded px-2 py-1"
+                              />
+                            </>
+                          ) : (
+                            <span className="text-slate-400">volno</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

@@ -157,7 +157,7 @@ export default function FeatureFlagsPage() {
         )}
 
         {editing && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <h3 className="text-lg font-bold mb-4">Feature flag</h3>
 

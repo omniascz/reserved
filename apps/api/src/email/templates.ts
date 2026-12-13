@@ -25,6 +25,8 @@ export interface BookingEmailVars {
   onlineMeetingUrl?: string | null;
   /** Predrenderovaná online meeting sekce — vlozi se do email body. */
   onlineMeetingSection?: string;
+  /** Časové pásmo provozovny pro výpis časů (default Europe/Prague). */
+  timeZone?: string;
 }
 
 /** Vars pro portal/auth e-maily (sprint 2.3). */
@@ -77,6 +79,25 @@ export type EmailVars =
 export interface EmailTemplate {
   subject: string;
   body: string;
+}
+
+const ISO_DATUM = /^\d{4}-\d{2}-\d{2}T/;
+
+/**
+ * Čas termínu pro zákazníka v pásmu provozovny, např. „21. 12. 2026 9:00".
+ * Hodnotu, která není ISO čas (už naformátovaná), vrátí beze změny.
+ */
+export function formatTermin(value: unknown, timeZone = 'Europe/Prague'): unknown {
+  const iso = value instanceof Date ? value.toISOString() : value;
+  if (typeof iso !== 'string' || !ISO_DATUM.test(iso)) return value;
+  return new Date(iso).toLocaleString('cs-CZ', {
+    timeZone,
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function render(template: string, vars: Record<string, unknown>): string {
@@ -247,9 +268,15 @@ export function renderEmail(templateCode: string, vars: EmailVars): EmailTemplat
     throw new Error(`Unknown email template: ${templateCode}`);
   }
   // Pre-render online meeting section pro booking template-y
+  const raw = vars as unknown as Record<string, unknown>;
+  const tz = typeof raw.timeZone === 'string' ? raw.timeZone : undefined;
   const enrichedVars = {
     ...znacka,
-    ...(vars as unknown as Record<string, unknown>),
+    ...raw,
+    // Callery posílají ISO (UTC) — zákazník musí vidět místní čas provozovny.
+    startsAt: formatTermin(raw.startsAt, tz),
+    endsAt: formatTermin(raw.endsAt, tz),
+    oldStartsAt: formatTermin(raw.oldStartsAt, tz),
     onlineMeetingSection: buildOnlineMeetingSection(vars),
   };
   return {
