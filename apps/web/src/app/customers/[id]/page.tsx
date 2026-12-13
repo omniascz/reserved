@@ -19,6 +19,7 @@ import {
 import { NoShowRiskBadge } from '@/components/NoShowRiskBadge';
 import { CustomerBundlePacks } from './CustomerBundlePacks';
 import { CustomerCreditPacks } from './CustomerCreditPacks';
+import { CustomerLoyalty } from './CustomerLoyalty';
 import { CustomerPayments } from './CustomerPayments';
 import { CustomerSavedCards } from './CustomerSavedCards';
 import { CustomerSubscriptions } from './CustomerSubscriptions';
@@ -324,6 +325,10 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="mt-6">
+          <CustomerLoyalty customerId={params.id} />
         </div>
 
         <div className="mt-6">

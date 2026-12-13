@@ -3315,3 +3315,328 @@ export async function syncCalendarConnection(
 export async function revokeCalendarConnection(id: string): Promise<void> {
   await fetchApi(`/admin/integrations/calendars/${id}`, { method: 'DELETE' });
 }
+
+// ─── Věrnostní program (bod 19 plánu BARBER) ──────────────────────────
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  pointsPerCompletedBooking: number;
+}
+
+export interface LoyaltyTier {
+  id: string;
+  name: string;
+  minPoints: number;
+  perk: string | null;
+  sortOrder: number;
+}
+
+export type LoyaltyRewardKind = 'discount_percent' | 'discount_amount' | 'free_item' | 'custom';
+
+export interface LoyaltyReward {
+  id: string;
+  name: string;
+  description: string | null;
+  pointsCost: number;
+  kind: LoyaltyRewardKind;
+  value: number;
+  isActive: boolean;
+}
+
+export interface LoyaltyTransaction {
+  id: string;
+  points: number;
+  type: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function getLoyaltySettings(): Promise<LoyaltySettings> {
+  const { data } = await fetchApi<{ data: LoyaltySettings }>('/admin/settings/loyalty');
+  return data;
+}
+
+export async function updateLoyaltySettings(
+  patch: Partial<LoyaltySettings>,
+): Promise<LoyaltySettings> {
+  const { data } = await fetchApi<{ data: LoyaltySettings }>('/admin/settings/loyalty', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return data;
+}
+
+export async function listLoyaltyTiers(): Promise<LoyaltyTier[]> {
+  const { data } = await fetchApi<{ data: LoyaltyTier[] }>('/admin/loyalty/tiers');
+  return data;
+}
+
+export async function createLoyaltyTier(input: {
+  name: string;
+  minPoints: number;
+  perk?: string | null;
+}): Promise<LoyaltyTier> {
+  const { data } = await fetchApi<{ data: LoyaltyTier }>('/admin/loyalty/tiers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function listLoyaltyRewards(activeOnly = false): Promise<LoyaltyReward[]> {
+  const { data } = await fetchApi<{ data: LoyaltyReward[] }>(
+    `/admin/loyalty/rewards${activeOnly ? '?activeOnly=true' : ''}`,
+  );
+  return data;
+}
+
+export async function createLoyaltyReward(input: {
+  name: string;
+  description?: string | null;
+  pointsCost: number;
+  kind: LoyaltyRewardKind;
+  value?: number;
+}): Promise<LoyaltyReward> {
+  const { data } = await fetchApi<{ data: LoyaltyReward }>('/admin/loyalty/rewards', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function getCustomerLoyalty(
+  customerId: string,
+): Promise<{ balance: number; transactions: LoyaltyTransaction[] }> {
+  const { data } = await fetchApi<{
+    data: { balance: number; transactions: LoyaltyTransaction[] };
+  }>(`/admin/customers/${customerId}/loyalty`);
+  return data;
+}
+
+export async function getCustomerLoyaltyTier(customerId: string): Promise<{
+  lifetimeEarned: number;
+  balance: number;
+  currentTier: LoyaltyTier | null;
+  nextTier: LoyaltyTier | null;
+  pointsToNext: number | null;
+}> {
+  const { data } = await fetchApi<{
+    data: {
+      lifetimeEarned: number;
+      balance: number;
+      currentTier: LoyaltyTier | null;
+      nextTier: LoyaltyTier | null;
+      pointsToNext: number | null;
+    };
+  }>(`/admin/customers/${customerId}/loyalty/tier`);
+  return data;
+}
+
+export async function adjustCustomerPoints(
+  customerId: string,
+  points: number,
+  note: string,
+): Promise<{ balance: number }> {
+  const { data } = await fetchApi<{ data: { balance: number } }>(
+    `/admin/customers/${customerId}/loyalty/adjust`,
+    { method: 'POST', body: JSON.stringify({ points, note }) },
+  );
+  return data;
+}
+
+export async function redeemCustomerReward(
+  customerId: string,
+  rewardId: string,
+): Promise<{ redemption: { code: string }; balanceAfter: number }> {
+  const { data } = await fetchApi<{
+    data: { redemption: { code: string }; balanceAfter: number };
+  }>(`/admin/customers/${customerId}/loyalty/redeem-reward`, {
+    method: 'POST',
+    body: JSON.stringify({ rewardId }),
+  });
+  return data;
+}
+
+// ─── Recenze ───────────────────────────────────────────────────────────
+
+export interface AdminReview {
+  id: string;
+  bookingId: string;
+  serviceId: string | null;
+  employeeId: string | null;
+  rating: number;
+  comment: string | null;
+  status: 'published' | 'pending' | 'hidden' | string;
+  createdAt: string;
+}
+
+export async function listReviews(): Promise<AdminReview[]> {
+  const { data } = await fetchApi<{ data: AdminReview[] }>('/admin/reviews');
+  return data;
+}
+
+export async function setReviewStatus(
+  id: string,
+  status: 'published' | 'hidden',
+): Promise<AdminReview> {
+  const { data } = await fetchApi<{ data: AdminReview }>(`/admin/reviews/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+  return data;
+}
+
+// ─── Dárkové poukazy ───────────────────────────────────────────────────
+
+export interface AdminVoucher {
+  id: string;
+  code: string;
+  initialValueHellers: number;
+  remainingValueHellers: number;
+  currency: string;
+  status: string;
+  recipientName: string | null;
+  recipientEmail: string | null;
+  validUntil: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function listVouchers(): Promise<AdminVoucher[]> {
+  const { data } = await fetchApi<{ data: AdminVoucher[] }>('/admin/vouchers');
+  return data;
+}
+
+export async function issueVoucher(input: {
+  valueHellers: number;
+  validUntilIso?: string | null;
+  recipientName?: string | null;
+  recipientEmail?: string | null;
+  note?: string | null;
+}): Promise<AdminVoucher> {
+  const { data } = await fetchApi<{ data: AdminVoucher }>('/admin/vouchers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function redeemVoucher(input: {
+  code: string;
+  amountHellers: number;
+  note?: string | null;
+}): Promise<{ remainingValueHellers: number; status: string }> {
+  const { data } = await fetchApi<{ data: { remainingValueHellers: number; status: string } }>(
+    '/admin/vouchers/redeem',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return data;
+}
+
+export async function cancelVoucher(id: string): Promise<void> {
+  await fetchApi(`/admin/vouchers/${id}/cancel`, { method: 'POST' });
+}
+
+// ─── Pokladna ──────────────────────────────────────────────────────────
+
+export type PosPaymentMethod = 'cash' | 'card_manual' | 'voucher';
+
+export interface PosProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+  priceHellers: number;
+  vatRate: number;
+  tracksStock: boolean;
+  stock: number;
+  isActive: boolean;
+}
+
+export interface PosSale {
+  id: string;
+  receiptNumber: string;
+  totalHellers: number;
+  paymentMethod: PosPaymentMethod;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface PosSaleItemInput {
+  itemType: 'product' | 'manual';
+  refId?: string | null;
+  name?: string | null;
+  quantity: number;
+  unitPriceHellers?: number;
+  vatRate?: number;
+}
+
+export async function listPosProducts(): Promise<PosProduct[]> {
+  const { data } = await fetchApi<{ data: PosProduct[] }>('/admin/pos/products');
+  return data;
+}
+
+export async function createPosProduct(input: {
+  name: string;
+  sku?: string | null;
+  priceHellers: number;
+  vatRate: number;
+  tracksStock: boolean;
+  stock: number;
+}): Promise<PosProduct> {
+  const { data } = await fetchApi<{ data: PosProduct }>('/admin/pos/products', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function updatePosProduct(
+  id: string,
+  patch: Partial<Omit<PosProduct, 'id'>>,
+): Promise<PosProduct> {
+  const { data } = await fetchApi<{ data: PosProduct }>(`/admin/pos/products/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return data;
+}
+
+export async function deletePosProduct(id: string): Promise<void> {
+  await fetchApi(`/admin/pos/products/${id}`, { method: 'DELETE' });
+}
+
+export async function createPosSale(input: {
+  paymentMethod: PosPaymentMethod;
+  note?: string | null;
+  items: PosSaleItemInput[];
+}): Promise<{ id: string; receiptNumber: string; totalHellers: number }> {
+  const { data } = await fetchApi<{
+    data: { id: string; receiptNumber: string; totalHellers: number };
+  }>('/admin/pos/sales', { method: 'POST', body: JSON.stringify(input) });
+  return data;
+}
+
+export async function listPosSales(range: { from?: string; to?: string }): Promise<PosSale[]> {
+  const params = new URLSearchParams();
+  if (range.from) params.append('from', range.from);
+  if (range.to) params.append('to', range.to);
+  const { data } = await fetchApi<{ data: PosSale[] }>(`/admin/pos/sales?${params.toString()}`);
+  return data;
+}
+
+export async function getPosReport(
+  from: string,
+  to: string,
+): Promise<{
+  byMethod: Array<{ paymentMethod: PosPaymentMethod; count: number; totalHellers: number }>;
+  totals: { count: number; totalHellers: number };
+}> {
+  const params = new URLSearchParams({ from, to });
+  const { data } = await fetchApi<{
+    data: {
+      byMethod: Array<{ paymentMethod: PosPaymentMethod; count: number; totalHellers: number }>;
+      totals: { count: number; totalHellers: number };
+    };
+  }>(`/admin/pos/report?${params.toString()}`);
+  return data;
+}

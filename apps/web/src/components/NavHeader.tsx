@@ -48,6 +48,8 @@ const GROUPS: NavGroup[] = [
       },
       { href: '/customers', label: 'Zákazníci', description: 'CRM, historie, tagy, no-show risk' },
       { href: '/payments', label: 'Platby', description: 'Hotovost, terminál, Stripe, QR' },
+      { href: '/pos', label: 'Pokladna', description: 'Prodej zboží, tržba za den', badge: 'new' },
+      { href: '/reviews', label: 'Recenze', description: 'Hodnocení od zákazníků', badge: 'new' },
     ],
   },
   {
@@ -66,6 +68,13 @@ const GROUPS: NavGroup[] = [
       { href: '/time-packs', label: 'Časové', description: 'Neomezeno na X dní' },
       { href: '/subscription-plans', label: 'Předplatné', description: 'Měsíční členské plány' },
       { href: '/corporate-accounts', label: 'Firmy', description: 'B2B účty' },
+      { href: '/vouchers', label: 'Poukazy', description: 'Dárkové poukazy', badge: 'new' },
+      {
+        href: '/loyalty',
+        label: 'Věrnostní program',
+        description: 'Body, úrovně, odměny',
+        badge: 'new',
+      },
     ],
   },
   {
