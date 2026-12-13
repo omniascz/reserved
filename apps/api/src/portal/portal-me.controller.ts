@@ -183,6 +183,6 @@ export class PortalMeController {
   @HttpCode(204)
   async removeCard(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     const { tenantId, customerId } = this.requireAuth(req);
-    await this.cards.remove(tenantId, customerId, id);
+    await this.cards.remove(tenantId, customerId, id, { guardUpcoming: true });
   }
 }

@@ -296,6 +296,16 @@ export async function markBookingNoShow(id: string): Promise<AdminBooking> {
   return data;
 }
 
+export async function sendPayLink(
+  bookingId: string,
+  channels: Array<'email' | 'sms'>,
+): Promise<{ amountHellers: number; checkoutUrl: string; sentTo: Array<'email' | 'sms'> }> {
+  const { data } = await fetchApi<{
+    data: { amountHellers: number; checkoutUrl: string; sentTo: Array<'email' | 'sms'> };
+  }>(`/admin/payments/pay-link`, { method: 'POST', body: JSON.stringify({ bookingId, channels }) });
+  return data;
+}
+
 export async function approveBooking(id: string): Promise<AdminBooking> {
   const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/approve`, {
     method: 'POST',

@@ -45,6 +45,7 @@ import { NavHeader } from '@/components/NavHeader';
 import { EmployeeColumns } from './EmployeeColumns';
 import { NewBookingModal } from './NewBookingModal';
 import { PendingApproval } from './PendingApproval';
+import { PayLinkButton } from './PayLinkButton';
 import { GroupBookingModal } from './GroupBookingModal';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -899,6 +900,7 @@ function BookingModal({
           }}
           onDecline={onCancel}
         />
+        <PayLinkButton booking={booking} />
         <VisitRecords bookingId={booking.id} />
         <ClientPhotos bookingId={booking.id} />
 

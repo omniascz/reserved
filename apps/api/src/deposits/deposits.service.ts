@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { createHmac, randomBytes } from 'node:crypto';
 import Stripe from 'stripe';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, serviceContext, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
@@ -576,6 +576,123 @@ export class DepositsService {
       amountHellers: data.priceHellers,
       paymentId: checkout.paymentId,
       checkoutUrl: checkout.checkoutUrl,
+    };
+  }
+
+  /**
+   * Odkaz k zaplacení z pokladny / kalendáře: zbývající částka rezervace (cena po
+   * úpravách minus už zaplacené) → platební odkaz, poslaný klientovi e-mailem a/nebo SMS.
+   */
+  async sendPayLink(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    input: { bookingId: string; methodType?: ProviderType; channels: Array<'email' | 'sms'> },
+  ) {
+    assertCanManage(role);
+    const data = await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [b] = await tx
+        .select({
+          id: schema.bookings.id,
+          customerId: schema.bookings.customerId,
+          customerName: schema.bookings.customerName,
+          customerEmail: schema.bookings.customerEmail,
+          customerPhone: schema.bookings.customerPhone,
+          referenceCode: schema.bookings.referenceCode,
+          currency: schema.bookings.currency,
+          priceHellers: schema.bookings.pricePaidHellers,
+          tenantName: schema.tenants.name,
+        })
+        .from(schema.bookings)
+        .innerJoin(schema.tenants, eq(schema.tenants.id, schema.bookings.tenantId))
+        .where(and(eq(schema.bookings.id, input.bookingId), eq(schema.bookings.tenantId, tenantId)))
+        .limit(1);
+      if (!b) return null;
+      const [p] = await tx
+        .select({ paid: sql<number>`coalesce(sum(${schema.payments.amountHellers}), 0)::int` })
+        .from(schema.payments)
+        .where(
+          and(
+            eq(schema.payments.tenantId, tenantId),
+            eq(schema.payments.bookingId, b.id),
+            eq(schema.payments.status, 'succeeded'),
+          ),
+        );
+      return { booking: b, dueHellers: b.priceHellers - (p?.paid ?? 0) };
+    });
+    if (!data) {
+      throw new NotFoundException({
+        error: { code: 'BOOKING_NOT_FOUND', message: 'Rezervace nenalezena.' },
+      });
+    }
+    if (data.dueHellers <= 0) {
+      throw new BadRequestException({
+        error: { code: 'NOTHING_DUE', message: 'Rezervace je už zaplacená.' },
+      });
+    }
+    const b = data.booking;
+    const targets = input.channels.filter((c) =>
+      c === 'email' ? !!b.customerEmail : !!b.customerPhone,
+    );
+    if (targets.length === 0) {
+      throw new BadRequestException({
+        error: {
+          code: 'NO_CONTACT',
+          message: 'Klient nemá e-mail ani telefon pro zvolený způsob.',
+        },
+      });
+    }
+    const methodType = input.methodType ?? (await this.payments.firstOnlineMethod(tenantId));
+    if (!methodType) {
+      throw new BadRequestException({
+        error: {
+          code: 'PAYMENTS_NOT_CONNECTED',
+          message: 'Pro platbu nejdřív propojte platební účet.',
+        },
+      });
+    }
+    const base = process.env.APP_URL ?? 'http://localhost:4002';
+    const checkout = await this.payments.createCheckout({
+      tenantId,
+      role,
+      methodType,
+      amountHellers: data.dueHellers,
+      currency: b.currency,
+      description: `Platba za rezervaci ${b.referenceCode}`,
+      customerId: b.customerId ?? undefined,
+      customerEmail: b.customerEmail ?? undefined,
+      bookingId: b.id,
+      successUrl: `${base}/payment/success`,
+      cancelUrl: `${base}/payment/cancel`,
+    });
+    const amount = `${(data.dueHellers / 100).toLocaleString('cs-CZ')} Kč`;
+    await this.dbService.withRlsContext(serviceContext(tenantId), async (tx) => {
+      for (const channel of targets) {
+        await tx.insert(schema.notifications).values({
+          tenantId,
+          channel,
+          templateCode: 'pay_link',
+          recipient: channel === 'email' ? b.customerEmail! : b.customerPhone!,
+          subject: channel === 'email' ? `Platba ${amount} — ${b.tenantName}` : null,
+          body:
+            channel === 'email'
+              ? `Dobrý den ${b.customerName},\n\nposíláme odkaz k zaplacení ${amount} za rezervaci č. ${b.referenceCode}:\n${checkout.checkoutUrl}\n\nDěkujeme,\n${b.tenantName}`
+              : // ASCII text = levnější SMS.
+                `${b.tenantName}: platba ${amount} za rezervaci ${b.referenceCode}: ${checkout.checkoutUrl}`
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, ''),
+          status: 'pending',
+          relatedBookingId: b.id,
+          scheduledAt: new Date(),
+          metadata: { kind: 'pay_link', paymentId: checkout.paymentId },
+        });
+      }
+    });
+    return {
+      amountHellers: data.dueHellers,
+      paymentId: checkout.paymentId,
+      checkoutUrl: checkout.checkoutUrl,
+      sentTo: targets,
     };
   }
 }

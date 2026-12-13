@@ -13,6 +13,15 @@ const CollectSchema = z.object({
   methodType: z.enum(PROVIDERS).default('stripe'),
 });
 
+const PayLinkSchema = z.object({
+  bookingId: z.string().uuid(),
+  methodType: z.enum(PROVIDERS).optional(),
+  channels: z
+    .array(z.enum(['email', 'sms']))
+    .min(1)
+    .max(2),
+});
+
 @Controller('admin/payments')
 export class DepositsController {
   constructor(@Inject(DepositsService) private readonly svc: DepositsService) {}
@@ -75,6 +84,15 @@ export class DepositsController {
         methodType: dto.methodType,
       }),
     };
+  }
+
+  /** Odkaz k zaplacení zbývající částky rezervace, poslaný klientovi. */
+  @Post('pay-link')
+  async payLink(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(PayLinkSchema)) dto: z.infer<typeof PayLinkSchema>,
+  ) {
+    return { data: await this.svc.sendPayLink(user.tenantId, user.sub, user.role, dto) };
   }
 
   /** Pay-per-slot: vybere plnou cenu služby předem. */

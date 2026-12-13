@@ -234,8 +234,17 @@ export class SavedCardsService {
     return (await this.activeCards(tenantId, customerId)).map((c) => this.view(c));
   }
 
-  /** Odebere kartu: odpojí ji ve Stripe a označí 'removed'. */
-  async remove(tenantId: string, customerId: string, cardId: string): Promise<void> {
+  /**
+   * Odebere kartu: odpojí ji ve Stripe a označí 'removed'.
+   * guardUpcoming (portál klienta): poslední kartu nejde smazat, dokud kryje budoucí
+   * rezervaci a salon má zapnutý storno poplatek z karty. Salon (admin) smí vždy.
+   */
+  async remove(
+    tenantId: string,
+    customerId: string,
+    cardId: string,
+    opts: { guardUpcoming?: boolean } = {},
+  ): Promise<void> {
     const [card] = await this.dbService.withRlsContext(serviceContext(tenantId), (tx) =>
       tx
         .select()
@@ -254,6 +263,29 @@ export class SavedCardsService {
       throw new NotFoundException({
         error: { code: 'CARD_NOT_FOUND', message: 'Uložená karta nenalezena.' },
       });
+    }
+    if (opts.guardUpcoming) {
+      const [g] = (await this.dbService.withRlsContext(serviceContext(tenantId), (tx) =>
+        tx.execute(sql`
+          SELECT
+            (SELECT count(*) FROM customer_payment_methods
+              WHERE tenant_id = ${tenantId} AND customer_id = ${customerId} AND status = 'active')::int AS cards,
+            (SELECT min(starts_at) FROM bookings
+              WHERE tenant_id = ${tenantId} AND customer_id = ${customerId}
+                AND status IN ('pending', 'confirmed') AND starts_at > now()) AS upcoming,
+            EXISTS (SELECT 1 FROM rules
+              WHERE tenant_id = ${tenantId} AND is_enabled AND deleted_at IS NULL
+                AND actions @> '[{"type":"charge_storno_fee"}]'::jsonb) AS fee`),
+      )) as unknown as Array<{ cards: number; upcoming: string | null; fee: boolean }>;
+      if (g && g.cards <= 1 && g.upcoming && g.fee) {
+        throw new BadRequestException({
+          error: {
+            code: 'CARD_SECURES_BOOKING',
+            message:
+              'Tato karta zajišťuje vaši nadcházející rezervaci. Smazat ji půjde po návštěvě, nebo nejdřív přidejte jinou kartu či rezervaci zrušte.',
+          },
+        });
+      }
     }
     await this.markRemoved(tenantId, [card]);
   }
