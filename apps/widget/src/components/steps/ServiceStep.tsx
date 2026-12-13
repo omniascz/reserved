@@ -10,11 +10,14 @@ export function ServiceStep({
   onPick,
 }: {
   slug: string;
-  onPick: (service: PublicService) => void;
+  onPick: (service: PublicService, addonIds: string[]) => void;
 }) {
   const t = useT();
   const [services, setServices] = useState<PublicService[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Služba s doplňky: nejdřív nabídka doplňků, pak teprve další krok.
+  const [withAddons, setWithAddons] = useState<PublicService | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
 
   useEffect(() => {
     listServices(slug)
@@ -34,7 +37,12 @@ export function ServiceStep({
         {services.map((s) => (
           <button
             key={s.id}
-            onClick={() => onPick(s)}
+            onClick={() => {
+              if (s.addons?.length) {
+                setWithAddons(s);
+                setChosen([]);
+              } else onPick(s, []);
+            }}
             className="text-left p-4 border border-slate-200 rounded-lg hover:border-brand-500 hover:shadow-md transition group"
             style={s.color ? { borderLeftColor: s.color, borderLeftWidth: '4px' } : undefined}
           >
@@ -45,12 +53,45 @@ export function ServiceStep({
             <div className="flex justify-between mt-3 text-sm">
               <span className="text-slate-500">{formatDuration(s.durationMinutes)}</span>
               <span className="font-semibold text-slate-900">
-                {formatPrice(s.priceHellers, s.currency)}
+                {s.priceType === 'free'
+                  ? t('price.free')
+                  : `${s.priceType === 'from' ? `${t('price.from')} ` : ''}${formatPrice(s.priceHellers, s.currency)}`}
               </span>
             </div>
           </button>
         ))}
       </div>
+      {withAddons && (
+        <div className="border border-brand-300 rounded-lg p-4 space-y-2" data-testid="addons">
+          <div className="font-semibold">
+            {withAddons.name} – {t('service.addons')}
+          </div>
+          {withAddons.addons!.map((a) => (
+            <label key={a.id} className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={chosen.includes(a.id)}
+                onChange={(e) =>
+                  setChosen((c) => (e.target.checked ? [...c, a.id] : c.filter((x) => x !== a.id)))
+                }
+              />
+              <span className="flex-1">{a.name}</span>
+              <span className="text-slate-500">
+                {a.extraMinutes > 0 && `+${formatDuration(a.extraMinutes)} `}
+                {a.extraPriceHellers > 0 &&
+                  `+${formatPrice(a.extraPriceHellers, withAddons.currency)}`}
+              </span>
+            </label>
+          ))}
+          <button
+            type="button"
+            onClick={() => onPick(withAddons, chosen)}
+            className="mt-2 px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold"
+          >
+            {t('service.continue')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

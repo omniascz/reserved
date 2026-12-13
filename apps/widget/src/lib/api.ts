@@ -111,6 +111,10 @@ export interface PublicService {
   color: string | null;
   imageUrl: string | null;
   capacity: number;
+  /** Zobrazení ceny: pevná / „od“ / zdarma. */
+  priceType?: 'fixed' | 'from' | 'free';
+  /** Volitelné doplňky (prodlouží termín a přičtou cenu). */
+  addons?: { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[];
 }
 
 export async function listServices(slug: string): Promise<PublicService[]> {
@@ -130,6 +134,18 @@ export interface PublicEmployee {
   avatarUrl: string | null;
   color: string | null;
 }
+
+/** Volba „kdokoli volný“ ve widgetu — konkrétního pracovníka určí až výběr času. */
+export const ANY_EMPLOYEE: PublicEmployee = {
+  id: 'any',
+  firstName: '',
+  lastName: '',
+  displayName: null,
+  title: null,
+  bio: null,
+  avatarUrl: null,
+  color: null,
+};
 
 export async function listEmployees(slug: string, branchId?: string): Promise<PublicEmployee[]> {
   const qs = branchId ? `?branchId=${branchId}` : '';
@@ -178,9 +194,11 @@ export async function getAvailability(
   date: string,
   employeeId?: string,
   signal?: AbortSignal,
+  addonIds: string[] = [],
 ): Promise<AvailabilityForEmployee[]> {
   const params = new URLSearchParams({ serviceId, date });
   if (employeeId) params.append('employeeId', employeeId);
+  if (addonIds.length) params.append('addonIds', addonIds.join(','));
   const { data } = await fetchApi<{ data: AvailabilityForEmployee[] }>(
     `/public/${slug}/availability?${params.toString()}`,
     { signal },
@@ -196,11 +214,13 @@ export interface HoldResult {
   startsAt: string;
   endsAt: string;
   expiresAt: string;
+  /** Cena u zvoleného zaměstnance (může se lišit od ceny služby). */
+  priceHellers?: number;
 }
 
 export async function createHold(
   slug: string,
-  input: { serviceId: string; employeeId: string; startsAt: string },
+  input: { serviceId: string; employeeId: string; startsAt: string; addonIds?: string[] },
 ): Promise<HoldResult> {
   const { data } = await fetchApi<{ data: HoldResult }>(`/public/${slug}/holds`, {
     method: 'POST',
@@ -221,6 +241,10 @@ export interface BookingConfirmation {
   serviceId?: string | null;
   priceHellers?: number | null;
   currency?: string | null;
+  /** Záloha k zaplacení online (null = bez zálohy / salon nemá online platby). */
+  deposit?: { depositHellers: number; checkoutUrl: string } | null;
+  /** Doplní widget (e-mail z kontaktního kroku) — pro vstupní dotazník. */
+  customerEmail?: string;
 }
 
 function reportSuccess(kind: 'appointment' | 'class', b: BookingConfirmation): void {
@@ -243,9 +267,14 @@ export async function confirmBooking(
   input: {
     sessionToken: string;
     customerName: string;
-    customerEmail: string;
+    /** null = jen telefon. */
+    customerEmail: string | null;
     customerPhone?: string | null;
     customerNote?: string | null;
+    /** Souhlas s novinkami a nabídkami (nezaškrtnuto = nic se nemění). */
+    marketingOptIn?: boolean;
+    /** Slevový kód (ověřený přes getPriceQuote). */
+    promoCode?: string | null;
   },
 ): Promise<BookingConfirmation> {
   const { data } = await fetchApi<{ data: BookingConfirmation }>(`/public/${slug}/bookings`, {
@@ -348,4 +377,109 @@ export async function joinClassWaitlist(
     { method: 'POST', body: JSON.stringify(input) },
   );
   return data;
+}
+
+export async function joinWaitlist(
+  slug: string,
+  input: {
+    serviceId: string;
+    employeeId: string | null;
+    desiredDate: string;
+    customerName: string;
+    customerEmail: string | null;
+    customerPhone: string | null;
+  },
+): Promise<{ id: string }> {
+  const { data } = await fetchApi<{ data: { id: string } }>(`/public/${slug}/waitlist`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export interface PriceQuote {
+  codeValid: boolean | null;
+  discount: {
+    kind: 'promo' | 'last_minute' | 'early_bird';
+    label: string;
+    discountHellers: number;
+  } | null;
+  finalPriceHellers: number;
+}
+
+/** Náhled ceny se slevou (kód / last-minute / early bird); závazně počítá API při potvrzení. */
+export async function getPriceQuote(
+  slug: string,
+  input: { serviceId: string; startsAt: string; priceHellers: number; code?: string },
+): Promise<PriceQuote> {
+  const q = new URLSearchParams({
+    serviceId: input.serviceId,
+    startsAt: input.startsAt,
+    priceHellers: String(input.priceHellers),
+    ...(input.code ? { code: input.code } : {}),
+  });
+  const { data } = await fetchApi<{ data: PriceQuote }>(`/public/${slug}/pricing/quote?${q}`);
+  return data;
+}
+
+/** Online nákup dárkového poukazu → odkaz na platební bránu. */
+export async function purchaseVoucher(
+  slug: string,
+  input: {
+    valueHellers: number;
+    recipientName: string | null;
+    recipientEmail: string | null;
+    purchaserEmail: string;
+  },
+): Promise<{ code: string; checkoutUrl: string }> {
+  const { data } = await fetchApi<{ data: { code: string; checkoutUrl: string } }>(
+    `/public/${slug}/vouchers/purchase`,
+    { method: 'POST', body: JSON.stringify({ ...input, currency: 'CZK' }) },
+  );
+  return data;
+}
+
+/** Uplatní doporučovací kód (REF-…) po první rezervaci nového zákazníka. */
+export async function redeemReferral(
+  slug: string,
+  code: string,
+  refereeEmail: string,
+): Promise<void> {
+  await fetchApi(`/public/${slug}/referral/redeem`, {
+    method: 'POST',
+    body: JSON.stringify({ code, refereeEmail }),
+  });
+}
+
+export interface IntakeFormField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'select' | 'checkbox' | 'date' | 'signature';
+  required: boolean;
+  options?: string[];
+}
+export interface PublicIntakeForm {
+  id: string;
+  name: string;
+  description: string | null;
+  serviceId: string | null;
+  fields: IntakeFormField[];
+}
+
+export async function getIntakeForms(slug: string, serviceId: string): Promise<PublicIntakeForm[]> {
+  const { data } = await fetchApi<{ data: PublicIntakeForm[] }>(
+    `/public/${slug}/intake-forms?serviceId=${encodeURIComponent(serviceId)}`,
+  );
+  return data;
+}
+
+export async function submitIntakeForm(
+  slug: string,
+  formId: string,
+  input: { bookingId: string; customerEmail: string; answers: Record<string, string | boolean> },
+): Promise<void> {
+  await fetchApi(`/public/${slug}/intake-forms/${formId}/submit`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }

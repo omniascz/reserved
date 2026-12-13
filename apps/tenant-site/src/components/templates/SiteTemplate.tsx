@@ -7,6 +7,7 @@
 import type { SiteData } from '@/lib/api';
 import { formatPrice, formatDuration, DAY_LABELS } from '@/lib/format';
 import { NAZEV_PRODUKTU, WEB_ADRESA } from '@/lib/znacka';
+import { ContactForm } from '../ContactForm';
 
 const WIDGET_URL = process.env.NEXT_PUBLIC_WIDGET_URL ?? 'http://localhost:4004';
 
@@ -409,6 +410,7 @@ export function SiteTemplate({ site, variant }: { site: SiteData; variant: SiteV
                       </dl>
                     </div>
                   )}
+                <ContactForm slug={site.tenant.slug} roundedClass={v.rounded} />
               </div>
               <div>
                 {contact?.mapEmbedUrl ? (

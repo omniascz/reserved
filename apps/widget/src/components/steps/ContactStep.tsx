@@ -1,9 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useT } from '@/i18n/I18nProvider';
 import {
   confirmBooking,
+  getPriceQuote,
+  redeemReferral,
+  type PriceQuote,
   type AvailableSlot,
   type BookingConfirmation,
   type HoldResult,
@@ -38,9 +42,54 @@ export function ContactStep({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
+  const [marketing, setMarketing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  // Sleva: náhled z API (last-minute / early bird hned, kód po „Použít“).
+  const basePrice = hold.priceHellers ?? service.priceHellers;
+  // Doporučovací odkaz ?ref=REF-… předvyplní kód.
+  const refParam = useSearchParams().get('ref');
+  const [promoInput, setPromoInput] = useState(refParam ?? '');
+  const [referralCode, setReferralCode] = useState<string | null>(
+    refParam?.toUpperCase().startsWith('REF-') ? refParam.toUpperCase() : null,
+  );
+  const [promoCode, setPromoCode] = useState<string | null>(null);
+  const [quote, setQuote] = useState<PriceQuote | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getPriceQuote(slug, { serviceId: service.id, startsAt: slot.startsAt, priceHellers: basePrice })
+      .then(setQuote)
+      .catch(() => setQuote(null));
+  }, [slug, service.id, slot.startsAt, basePrice]);
+
+  async function applyPromo() {
+    setPromoError(null);
+    const code = promoInput.trim();
+    if (!code) return;
+    // Doporučovací kód (REF-…) cenu nemění — uplatní se po rezervaci (body oběma).
+    if (code.toUpperCase().startsWith('REF-')) {
+      setReferralCode(code.toUpperCase());
+      return;
+    }
+    try {
+      const q = await getPriceQuote(slug, {
+        serviceId: service.id,
+        startsAt: slot.startsAt,
+        priceHellers: basePrice,
+        code,
+      });
+      if (!q.codeValid) {
+        setPromoError(t('promo.invalid'));
+        return;
+      }
+      setPromoCode(code);
+      setQuote(q);
+    } catch {
+      setPromoError(t('promo.invalid'));
+    }
+  }
 
   useEffect(() => {
     setError(null);
@@ -49,17 +98,27 @@ export function ContactStep({
   async function handleSubmit(ev: React.FormEvent) {
     ev.preventDefault();
     if (expired) return;
+    if (!email.trim() && !phone.trim()) {
+      setError(t('contact.emailOrPhone'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const data = await confirmBooking(slug, {
         sessionToken: hold.sessionToken,
         customerName: name,
-        customerEmail: email,
+        customerEmail: email.trim() || null,
         customerPhone: phone || null,
         customerNote: note || null,
+        marketingOptIn: marketing,
+        promoCode,
       });
-      onConfirm(data);
+      if (referralCode && email.trim()) {
+        // Neplatný doporučovací kód rezervaci neruší.
+        await redeemReferral(slug, referralCode, email.trim()).catch(() => undefined);
+      }
+      onConfirm({ ...data, customerEmail: email.trim() });
     } catch (e) {
       if (e instanceof ReservedApiError) {
         if (e.code === 'HOLD_EXPIRED') {
@@ -104,8 +163,22 @@ export function ContactStep({
               {formatTime(slot.startsAt)} – {formatTime(slot.endsAt)}
             </div>
             <div className="text-slate-900 font-bold mt-1">
-              {formatPrice(service.priceHellers, service.currency)}
+              {service.priceType === 'free' ? (
+                t('price.free')
+              ) : quote?.discount ? (
+                <span data-testid="price-discounted">
+                  <s className="text-slate-400 font-normal mr-1">
+                    {formatPrice(basePrice, service.currency)}
+                  </s>
+                  {formatPrice(quote.finalPriceHellers, service.currency)}
+                </span>
+              ) : (
+                `${service.priceType === 'from' ? `${t('price.from')} ` : ''}${formatPrice(basePrice, service.currency)}`
+              )}
             </div>
+            {quote?.discount && (
+              <div className="text-xs text-emerald-700">{quote.discount.label}</div>
+            )}
           </div>
         </div>
         <CountdownTimer expiresAt={hold.expiresAt} onExpire={() => setExpired(true)} />
@@ -133,13 +206,13 @@ export function ContactStep({
           />
         </div>
         <div>
+          <p className="text-xs text-slate-500 mb-2">{t('contact.emailOrPhone')}</p>
           <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="email">
             {t('contact.email')}
           </label>
           <input
             id="email"
             type="email"
-            required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -169,6 +242,44 @@ export function ContactStep({
             rows={3}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+        </div>
+
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={marketing}
+            onChange={(e) => setMarketing(e.target.checked)}
+            className="mt-1"
+          />
+          {t('contact.marketing')}
+        </label>
+
+        <div>
+          <label className="block text-sm font-medium mb-1" htmlFor="promo">
+            {t('promo.label')}
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="promo"
+              value={promoInput}
+              onChange={(e) => setPromoInput(e.target.value)}
+              className="flex-1 border border-slate-300 rounded-lg px-3 py-2 uppercase"
+            />
+            <button
+              type="button"
+              onClick={applyPromo}
+              className="px-4 py-2 rounded-lg border border-slate-300 font-semibold"
+            >
+              {t('promo.apply')}
+            </button>
+          </div>
+          {promoError && <p className="text-sm text-red-700 mt-1">{promoError}</p>}
+          {referralCode && <p className="text-sm text-emerald-700 mt-1">{t('promo.referral')}</p>}
+          {promoCode && quote?.discount?.kind === 'promo' && (
+            <p className="text-sm text-emerald-700 mt-1">
+              {t('promo.applied', { label: quote.discount.label })}
+            </p>
+          )}
         </div>
 
         <button

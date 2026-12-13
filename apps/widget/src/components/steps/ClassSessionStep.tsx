@@ -196,7 +196,7 @@ export function ClassSessionStep({
         </div>
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1" htmlFor="cs-email">
-            {t('contact.email')}
+            {t('contact.email')} *
           </label>
           <input
             id="cs-email"

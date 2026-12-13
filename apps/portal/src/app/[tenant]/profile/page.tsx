@@ -1,5 +1,6 @@
 'use client';
 
+import { ReferralCard } from './ReferralCard';
 import { Suspense, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { PortalHeader } from '@/components/PortalHeader';
@@ -124,6 +125,8 @@ export default function ProfilePage() {
             {success}
           </div>
         )}
+
+        <ReferralCard />
 
         <form
           onSubmit={handleSaveProfile}

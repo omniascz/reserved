@@ -53,6 +53,10 @@ const EnvSchema = z.object({
    * jinam než původní ověřovací e-mail.
    */
   APP_URL: z.string().default('http://localhost:4002'),
+  /** Základ zákaznického portálu — odkaz na odhlášení v marketingových zprávách. */
+  PORTAL_URL: z.string().default('http://localhost:4003'),
+  /** Rezervační widget — odkaz „rezervovat znovu“ v pozvánce na další návštěvu. */
+  WIDGET_URL: z.string().default('http://localhost:4004'),
   // Email
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().default(1026),

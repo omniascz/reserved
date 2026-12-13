@@ -20,6 +20,8 @@ import { staleReason } from '../lib/stale-notification.js';
 const BATCH_SIZE = 50;
 const MAX_ATTEMPTS = 5;
 const BACKOFF_BASE_SECONDS = 30; // 30s, 1min, 2min, 4min, 8min
+/** Zprávy jen se souhlasem — každá musí nést odkaz na odhlášení. */
+const MARKETING_KINDS = ['marketing', 'birthday', 'rebook'];
 
 export class NotificationsWorker {
   constructor(
@@ -27,7 +29,19 @@ export class NotificationsWorker {
     private readonly email: EmailProvider,
     private readonly sms: SmsProvider,
     private readonly whatsapp: WhatsAppProvider,
+    /** Základ odkazu na stránku odhlášení v portálu (PORTAL_URL). */
+    private readonly portalUrl = 'http://localhost:4003',
   ) {}
+
+  /** Text zprávy; marketingové dostanou odkaz na odhlášení (id zprávy = klíč). */
+  private bodyOf(n: typeof schema.notifications.$inferSelect): string {
+    const kind = (n.metadata as Record<string, unknown> | null)?.kind;
+    if (!MARKETING_KINDS.includes(String(kind))) return n.body;
+    const link = `${this.portalUrl.replace(/\/$/, '')}/odhlaseni/${n.id}`;
+    return n.channel === 'sms'
+      ? `${n.body}\nOdhlásit: ${link}`
+      : `${n.body}\n\n—\nNechcete už tyto zprávy dostávat? Odhlásit se můžete zde: ${link}`;
+  }
 
   async tick(): Promise<void> {
     // Bereme jen ty, které jsou pending a scheduledAt už uplynul
@@ -93,13 +107,13 @@ export class NotificationsWorker {
         const result = await this.email.send({
           to: n.recipient,
           subject: n.subject ?? '(bez předmětu)',
-          body: n.body,
+          body: this.bodyOf(n),
         });
         providerMessageId = result.messageId;
       } else if (n.channel === 'sms') {
         const result = await this.sms.send({
           to: n.recipient,
-          body: n.body,
+          body: this.bodyOf(n),
         });
         providerMessageId = result.messageId;
       } else if (n.channel === 'whatsapp') {

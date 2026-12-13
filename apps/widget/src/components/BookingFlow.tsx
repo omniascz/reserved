@@ -32,7 +32,11 @@ export type BookingStep =
 export interface BookingState {
   branch: PublicBranch | null;
   service: PublicService | null;
+  /** Zvolené doplňky služby. */
+  addonIds: string[];
   employee: PublicEmployee | null;
+  /** Pracovník zamčeného termínu (liší se od `employee` při volbě „kdokoli“). */
+  assignedEmployee: PublicEmployee | null;
   slot: AvailableSlot | null;
   hold: HoldResult | null;
   confirmation: BookingConfirmation | null;
@@ -45,7 +49,9 @@ export function BookingFlow({ slug, tenantName }: { slug: string; tenantName: st
   const [state, setState] = useState<BookingState>({
     branch: null,
     service: null,
+    addonIds: [],
     employee: null,
+    assignedEmployee: null,
     slot: null,
     hold: null,
     confirmation: null,
@@ -117,8 +123,8 @@ export function BookingFlow({ slug, tenantName }: { slug: string; tenantName: st
         {step === 'service' && (
           <ServiceStep
             slug={slug}
-            onPick={(service) => {
-              update({ service, employee: null, slot: null });
+            onPick={(service, addonIds) => {
+              update({ service, addonIds, employee: null, slot: null });
               // Skupinová lekce → výběr termínu lekce; jinak klasický 1:1 flow.
               goTo(service.capacity > 1 ? 'classSession' : 'employee');
             }}
@@ -156,40 +162,49 @@ export function BookingFlow({ slug, tenantName }: { slug: string; tenantName: st
             slug={slug}
             service={state.service}
             employee={state.employee}
-            onPick={async (slot, hold) => {
-              update({ slot, hold });
+            addonIds={state.addonIds}
+            onPick={async (slot, hold, assignedEmployee) => {
+              update({ slot, hold, assignedEmployee });
               goTo('contact');
             }}
             onBack={() => goTo('employee')}
           />
         )}
 
-        {step === 'contact' && state.service && state.employee && state.slot && state.hold && (
-          <ContactStep
-            slug={slug}
-            service={state.service}
-            employee={state.employee}
-            slot={state.slot}
-            hold={state.hold}
-            tenantName={tenantName}
-            onConfirm={(confirmation) => {
-              update({ confirmation });
-              goTo('confirmation');
-            }}
-            onBack={() => goTo('datetime')}
-          />
-        )}
+        {step === 'contact' &&
+          state.service &&
+          state.assignedEmployee &&
+          state.slot &&
+          state.hold && (
+            <ContactStep
+              slug={slug}
+              service={state.service}
+              employee={state.assignedEmployee}
+              slot={state.slot}
+              hold={state.hold}
+              tenantName={tenantName}
+              onConfirm={(confirmation) => {
+                update({ confirmation });
+                goTo('confirmation');
+              }}
+              onBack={() => goTo('datetime')}
+            />
+          )}
 
         {step === 'confirmation' && state.confirmation && (
           <ConfirmationStep
             confirmation={state.confirmation}
             tenantName={tenantName}
+            slug={slug}
+            serviceId={state.service?.id ?? null}
             onNew={() => {
               const initialBranch = branches && branches.length === 1 ? branches[0]! : null;
               setState({
                 branch: initialBranch,
                 service: null,
+                addonIds: [],
                 employee: null,
+                assignedEmployee: null,
                 slot: null,
                 hold: null,
                 confirmation: null,

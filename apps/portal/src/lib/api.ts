@@ -364,3 +364,14 @@ export async function startCardSetup(): Promise<string> {
 export async function removeMyCard(id: string): Promise<void> {
   await fetchApi(`/portal/me/cards/${id}`, { method: 'DELETE' });
 }
+
+export async function getMyReferral(): Promise<{
+  code: string;
+  redemptions: number;
+  shareUrl: string;
+}> {
+  const { data } = await fetchApi<{
+    data: { code: string; redemptions: number; shareUrl: string };
+  }>('/portal/me/referral');
+  return data;
+}
