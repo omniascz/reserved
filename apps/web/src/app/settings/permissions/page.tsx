@@ -16,6 +16,7 @@ const ROWS: Array<{ key: keyof RolePermissions['employee']; label: string }> = [
   { key: 'seeAllCalendars', label: 'Vidí rezervace všech pracovníků (jinak jen své)' },
   { key: 'seeClientContacts', label: 'Vidí e-mail a telefon klientů' },
   { key: 'manageBookings', label: 'Smí zakládat, měnit a rušit rezervace' },
+  { key: 'usePos', label: 'Smí používat pokladnu (prodej, uzávěrka)' },
 ];
 
 export default function PermissionsPage() {
@@ -50,6 +51,7 @@ export default function PermissionsPage() {
         <h1 className="text-3xl font-bold mb-2">Oprávnění rolí</h1>
         <p className="text-slate-600 mb-6">
           Majitel a manažer mají vždy všechna práva. Pro pracovníky a recepci tu práva doladíte.
+          Reporty, export klientů a sklad vidí jen majitel a manažer.
         </p>
         {perms && (
           <section

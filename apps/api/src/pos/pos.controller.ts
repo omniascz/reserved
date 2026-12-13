@@ -11,7 +11,9 @@ import {
   Patch,
   Post,
   Query,
+  UseInterceptors,
 } from '@nestjs/common';
+import { RolePermissionsInterceptor } from '../permissions/role-permissions.interceptor.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
@@ -28,6 +30,7 @@ import {
 import { PosService } from './pos.service.js';
 
 @Controller('admin/pos')
+@UseInterceptors(RolePermissionsInterceptor)
 export class PosController {
   constructor(@Inject(PosService) private readonly svc: PosService) {}
 

@@ -3639,6 +3639,7 @@ export interface RolePermissionSet {
   seeAllCalendars: boolean;
   seeClientContacts: boolean;
   manageBookings: boolean;
+  usePos: boolean;
 }
 export interface RolePermissions {
   employee: RolePermissionSet;

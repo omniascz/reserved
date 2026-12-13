@@ -150,6 +150,8 @@ const PermissionSetSchema = z.object({
   seeClientContacts: z.boolean().default(true),
   /** Smí zakládat, měnit a rušit rezervace. */
   manageBookings: z.boolean().default(true),
+  /** Smí používat pokladnu (prodej, uzávěrka). Reporty a export smí stejně jen majitel/manažer. */
+  usePos: z.boolean().default(true),
 });
 export type PermissionSet = z.infer<typeof PermissionSetSchema>;
 

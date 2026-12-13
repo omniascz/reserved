@@ -71,6 +71,17 @@ export class PosService {
           supplierId: dto.supplierId ?? null,
         })
         .returning();
+      if (created!.tracksStock && created!.stock !== 0) {
+        await tx.insert(schema.posStockMovements).values({
+          tenantId,
+          productId: created!.id,
+          kind: 'stocktake',
+          quantity: created!.stock,
+          stockAfter: created!.stock,
+          note: 'Počáteční stav při založení',
+          createdBy: userId,
+        });
+      }
       return created!;
     });
   }
@@ -110,6 +121,15 @@ export class PosService {
       ] as const) {
         if (dto[k] !== undefined) patch[k] = dto[k];
       }
+      // Ruční změna stavu musí být vidět v historii skladu – starý stav čteme se zámkem.
+      const [before] =
+        dto.stock !== undefined
+          ? await tx
+              .select({ stock: schema.posProducts.stock })
+              .from(schema.posProducts)
+              .where(and(eq(schema.posProducts.id, id), eq(schema.posProducts.tenantId, tenantId)))
+              .for('update')
+          : [];
       const [updated] = await tx
         .update(schema.posProducts)
         .set(patch)
@@ -124,6 +144,17 @@ export class PosService {
       if (!updated) {
         throw new NotFoundException({
           error: { code: 'PRODUCT_NOT_FOUND', message: 'Produkt nenalezen.' },
+        });
+      }
+      if (before && updated.tracksStock && updated.stock !== before.stock) {
+        await tx.insert(schema.posStockMovements).values({
+          tenantId,
+          productId: id,
+          kind: 'stocktake',
+          quantity: updated.stock - before.stock,
+          stockAfter: updated.stock,
+          note: 'Ruční úprava v Pokladně',
+          createdBy: userId,
         });
       }
       return updated;

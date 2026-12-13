@@ -57,6 +57,25 @@ function wrap(
   return y + lh;
 }
 
+/** Načte obrázek; když nejde (chybí, cizí server bez CORS), vrátí null – grafika se nakreslí bez něj. */
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((ok) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous'; // jinak by canvas nešel stáhnout
+    img.onload = () => ok(img);
+    img.onerror = () => ok(null);
+    img.src = src;
+  });
+}
+
+/** Obrázek přes celou plochu se zachováním poměru (jako CSS object-fit: cover). */
+function drawCover(ctx: CanvasRenderingContext2D, img: HTMLImageElement, w: number, h: number) {
+  const k = Math.max(w / img.width, h / img.height);
+  const iw = img.width * k;
+  const ih = img.height * k;
+  ctx.drawImage(img, (w - iw) / 2, (h - ih) / 2, iw, ih);
+}
+
 const kc = (h: number) => `${(h / 100).toLocaleString('cs-CZ')} Kč`;
 
 export default function GraphicsPage() {
@@ -72,6 +91,10 @@ export default function GraphicsPage() {
   const [reviewId, setReviewId] = useState('');
   const [services, setServices] = useState<AdminService[]>([]);
   const [withQr, setWithQr] = useState(true);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [withLogo, setWithLogo] = useState(true);
+  /** Fotka z počítače jako pozadí (zůstává v prohlížeči, nikam se nenahrává). */
+  const [photo, setPhoto] = useState<string | null>(null);
   const slug = typeof window === 'undefined' ? null : getTenantSlug();
   const url = slug ? `${WIDGET_URL}/${slug}` : '';
 
@@ -81,7 +104,10 @@ export default function GraphicsPage() {
       return;
     }
     getTheme()
-      .then((t) => t.primaryColor && setColor(t.primaryColor))
+      .then((t) => {
+        if (t.primaryColor) setColor(t.primaryColor);
+        if (t.logoUrl) setLogoUrl(t.logoUrl);
+      })
       .catch(() => undefined);
     listReviews()
       .then((r) => {
@@ -110,14 +136,32 @@ export default function GraphicsPage() {
     const pad = 80 * s;
     ctx.fillStyle = color;
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath();
-    ctx.arc(w * 0.9, h * 0.1, w * 0.45, 0, Math.PI * 2);
-    ctx.fill();
+    const bg = photo ? await loadImage(photo) : null;
+    if (bg) {
+      drawCover(ctx, bg, w, h);
+      // Ztmavení v barvě salonu, aby byl bílý text čitelný i na světlé fotce.
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.beginPath();
+      ctx.arc(w * 0.9, h * 0.1, w * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#ffffff';
     ctx.textBaseline = 'top';
     ctx.font = `600 ${40 * s}px system-ui, sans-serif`;
-    ctx.fillText(salon.toUpperCase(), pad, pad);
+    let nameX = pad;
+    const logo = withLogo && logoUrl ? await loadImage(logoUrl) : null;
+    if (logo) {
+      const lh = 90 * s;
+      const lw = (logo.width / logo.height) * lh;
+      ctx.drawImage(logo, pad, pad - 25 * s, lw, lh);
+      nameX = pad + lw + 24 * s;
+    }
+    ctx.fillText(salon.toUpperCase(), nameX, pad);
     let y = pad + 140 * s;
     const maxW = w - 2 * pad;
     if (template === 'promo' || template === 'flyer') {
@@ -170,7 +214,22 @@ export default function GraphicsPage() {
       w - 3 * pad - (withQr ? qrSize : 0),
       36 * s,
     );
-  }, [format, color, salon, template, headline, text, reviews, reviewId, services, withQr, url]);
+  }, [
+    format,
+    color,
+    salon,
+    template,
+    headline,
+    text,
+    reviews,
+    reviewId,
+    services,
+    withQr,
+    url,
+    photo,
+    logoUrl,
+    withLogo,
+  ]);
 
   useEffect(() => {
     void draw();
@@ -260,6 +319,38 @@ export default function GraphicsPage() {
                 ))}
               </select>
             </label>
+          )}
+          {logoUrl && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={withLogo}
+                onChange={(e) => setWithLogo(e.target.checked)}
+              />{' '}
+              Logo salonu
+            </label>
+          )}
+          <label className="block">
+            Fotka na pozadí (z počítače)
+            <input
+              type="file"
+              accept="image/*"
+              className="block w-full text-xs mt-1"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (photo) URL.revokeObjectURL(photo);
+                setPhoto(f ? URL.createObjectURL(f) : null);
+              }}
+            />
+          </label>
+          {photo && (
+            <button
+              type="button"
+              className="text-xs text-red-700 hover:underline"
+              onClick={() => setPhoto(null)}
+            >
+              Odebrat fotku
+            </button>
           )}
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={withQr} onChange={(e) => setWithQr(e.target.checked)} />{' '}

@@ -42,9 +42,16 @@ export class RolePermissionsInterceptor implements NestInterceptor {
     const req = ctx.switchToHttp().getRequest<Request>();
     const user = req.auth;
     if (!user || (user.role !== 'employee' && user.role !== 'receptionist')) return next.handle();
-    const isBookings = req.baseUrl.concat(req.path).includes('/admin/bookings');
+    const path = req.baseUrl.concat(req.path);
+    const isBookings = path.includes('/admin/bookings');
+    const isPos = path.includes('/admin/pos');
     return from(this.load(user.tenantId, user.sub, user.role)).pipe(
       mergeMap(({ perms, ownEmployeeId }) => {
+        if (isPos && !perms.usePos) {
+          throw new ForbiddenException({
+            error: { code: 'PERMISSION_DENIED', message: 'Nemáte oprávnění k pokladně.' },
+          });
+        }
         if (isBookings && req.method !== 'GET' && !perms.manageBookings) {
           throw new ForbiddenException({
             error: { code: 'PERMISSION_DENIED', message: 'Nemáte oprávnění měnit rezervace.' },
