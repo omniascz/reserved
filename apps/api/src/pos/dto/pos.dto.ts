@@ -9,6 +9,10 @@ export const CreateProductSchema = z.object({
   tracksStock: z.boolean().default(true),
   stock: z.number().int().min(0).max(1_000_000).default(0),
   isActive: z.boolean().default(true),
+  /** Sklad: hlídání minimální zásoby, nákupní cena, dodavatel. */
+  minStock: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  costHellers: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  supplierId: z.string().uuid().nullable().optional(),
 });
 export type CreateProductDto = z.infer<typeof CreateProductSchema>;
 

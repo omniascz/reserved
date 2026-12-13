@@ -60,6 +60,7 @@ import { DispatchModule } from './dispatch/dispatch.module.js';
 import { PassesModule } from './passes/passes.module.js';
 import { PayrollModule } from './payroll/payroll.module.js';
 import { PosModule } from './pos/pos.module.js';
+import { InventoryModule } from './inventory/inventory.module.js';
 import { SeriesModule } from './series/series.module.js';
 import { ServicesModule } from './services/services.module.js';
 import { StaysModule } from './stays/stays.module.js';
@@ -161,6 +162,7 @@ import { TenantMiddleware } from './tenant/tenant.middleware.js';
     PayrollModule,
     ContentModule,
     PosModule,
+    InventoryModule,
     StaysModule,
     TableReservationsModule,
     ServicePeriodsModule,

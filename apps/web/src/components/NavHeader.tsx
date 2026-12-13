@@ -64,6 +64,12 @@ const GROUPS: NavGroup[] = [
       { href: '/customers', label: 'Zákazníci', description: 'CRM, historie, tagy, no-show risk' },
       { href: '/payments', label: 'Platby', description: 'Hotovost, terminál, Stripe, QR' },
       { href: '/pos', label: 'Pokladna', description: 'Prodej zboží, tržba za den', badge: 'new' },
+      {
+        href: '/inventory',
+        label: 'Sklad',
+        description: 'Dodavatelé, příjem, inventura, spotřeba u služeb',
+        badge: 'new',
+      },
       { href: '/reviews', label: 'Recenze', description: 'Hodnocení od zákazníků', badge: 'new' },
       {
         href: '/campaigns',

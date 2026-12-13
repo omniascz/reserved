@@ -21,6 +21,27 @@ import { users } from './users.js';
 // booking-studia: prodej permanentky / zboží / ruční položky → platba →
 // účtenka → zápis do DB (+ odečet skladu). Plný terminál karet = až s platbami.
 
+// ─── Dodavatelé (sklad, Booksy mezera 11) ─────────────────────────────
+
+export const posSuppliers = pgTable(
+  'pos_suppliers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 200 }).notNull(),
+    email: varchar('email', { length: 255 }),
+    phone: varchar('phone', { length: 32 }),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    tenantIdx: index('pos_suppliers_tenant_idx').on(table.tenantId),
+  }),
+);
+
 // ─── Produkty (retail zboží) ───────────────────────────────────────────
 
 export const posProducts = pgTable(
@@ -38,6 +59,11 @@ export const posProducts = pgTable(
     /** Sleduje se sklad? Služby/neskladové = false. */
     tracksStock: boolean('tracks_stock').notNull().default(true),
     stock: integer('stock').notNull().default(0),
+    /** Hlídání zásoby: při stavu ≤ minStock se produkt ukáže v „Dochází". */
+    minStock: integer('min_stock'),
+    /** Nákupní cena za kus (pro hodnotu skladu). */
+    costHellers: integer('cost_hellers'),
+    supplierId: uuid('supplier_id').references(() => posSuppliers.id, { onDelete: 'set null' }),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -145,3 +171,57 @@ export const posSaleItems = pgTable(
   }),
 );
 export type PosSaleItem = typeof posSaleItems.$inferSelect;
+
+// ─── Pohyby skladu + spotřeba materiálu u služeb (Booksy mezera 11) ────
+
+/** receipt = příjem dodávky, stocktake = inventura, usage = spotřeba při službě,
+ *  sale = prodej na pokladně, writeoff = odpis (rozbité, prošlé). */
+export const stockMovementKinds = ['receipt', 'stocktake', 'usage', 'sale', 'writeoff'] as const;
+
+export const posStockMovements = pgTable(
+  'pos_stock_movements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => posProducts.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 20 }).notNull(),
+    /** Změna stavu (+ příjem, − výdej). */
+    quantity: integer('quantity').notNull(),
+    stockAfter: integer('stock_after').notNull(),
+    bookingId: uuid('booking_id'),
+    supplierId: uuid('supplier_id'),
+    note: text('note'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    productIdx: index('pos_stock_movements_product_idx').on(table.productId, table.createdAt),
+    tenantIdx: index('pos_stock_movements_tenant_idx').on(table.tenantId, table.createdAt),
+  }),
+);
+
+/** Kolik kusů produktu se spotřebuje při jedné návštěvě služby. */
+export const serviceProductUsage = pgTable(
+  'service_product_usage',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    serviceId: uuid('service_id').notNull(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => posProducts.id, { onDelete: 'cascade' }),
+    quantity: integer('quantity').notNull(),
+  },
+  (table) => ({
+    serviceProductUniq: uniqueIndex('service_product_usage_uniq').on(
+      table.serviceId,
+      table.productId,
+    ),
+  }),
+);

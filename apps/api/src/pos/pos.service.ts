@@ -66,6 +66,9 @@ export class PosService {
           tracksStock: dto.tracksStock,
           stock: dto.stock,
           isActive: dto.isActive,
+          minStock: dto.minStock ?? null,
+          costHellers: dto.costHellers ?? null,
+          supplierId: dto.supplierId ?? null,
         })
         .returning();
       return created!;
@@ -101,6 +104,9 @@ export class PosService {
         'tracksStock',
         'stock',
         'isActive',
+        'minStock',
+        'costHellers',
+        'supplierId',
       ] as const) {
         if (dto[k] !== undefined) patch[k] = dto[k];
       }
@@ -538,6 +544,13 @@ export class PosService {
           },
         });
       }
+      await tx.insert(schema.posStockMovements).values({
+        tenantId,
+        productId: refId,
+        kind: 'sale',
+        quantity: -qty,
+        stockAfter: dec[0]!.stock,
+      });
     }
     return {
       itemType: 'product',

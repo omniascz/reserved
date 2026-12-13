@@ -32,6 +32,7 @@ import { TimePacksService } from '../time-packs/time-packs.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DbService } from '../db/db.service.js';
 import { EmailService } from '../email/email.service.js';
+import { deductServiceUsage } from '../inventory/stock.js';
 import { cancelPendingBookingNotifications } from '../email/booking-notifications.js';
 import { BookingRemindersService, type ReminderInput } from '../email/booking-reminders.service.js';
 import { OnboardingService } from '../onboarding/onboarding.service.js';
@@ -1311,6 +1312,10 @@ export class BookingsService {
         });
 
         // Věrnostní body za dokončenou rezervaci (sprint 10.8) — idempotentní.
+        // Spotřeba materiálu služby ze skladu (Booksy mezera 11) — idempotentní.
+        if (newStatus === 'completed') {
+          await deductServiceUsage(tx, tenantId, bookingId, existing.serviceId);
+        }
         if (newStatus === 'completed' && existing.customerId) {
           await this.loyalty.awardForBooking(tx, tenantId, existing.customerId, bookingId);
           stampReward = await this.loyalty.stampForBooking(

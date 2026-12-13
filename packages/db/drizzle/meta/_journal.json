@@ -708,6 +708,13 @@
       "when": 1797192875076,
       "tag": "0100_klienti_rodina_duvera",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797195341729,
+      "tag": "0101_sklad",
+      "breakpoints": true
     }
   ]
 }

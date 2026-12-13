@@ -3875,7 +3875,69 @@ export interface PosProduct {
   tracksStock: boolean;
   stock: number;
   isActive: boolean;
+  minStock?: number | null;
+  costHellers?: number | null;
+  supplierId?: string | null;
 }
+
+// ─── Sklad (Booksy mezera 11) ─────────────────────────────────────────
+
+export interface Supplier {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  note: string | null;
+}
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  kind: 'receipt' | 'stocktake' | 'usage' | 'sale' | 'writeoff';
+  quantity: number;
+  stockAfter: number;
+  bookingId: string | null;
+  note: string | null;
+  createdAt: string;
+}
+export interface LowStockRow {
+  id: string;
+  name: string;
+  stock: number;
+  minStock: number;
+  supplierName: string | null;
+  supplierEmail: string | null;
+}
+
+const inv = <T>(path: string, init?: RequestInit) =>
+  fetchApi<{ data: T }>(`/admin/inventory${path}`, init).then((r) => r.data);
+const post = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
+  body: JSON.stringify(body),
+});
+
+export const inventoryApi = {
+  suppliers: () => inv<Supplier[]>('/suppliers'),
+  createSupplier: (s: Omit<Supplier, 'id'>) => inv<Supplier>('/suppliers', post(s)),
+  deleteSupplier: (id: string) => inv<unknown>(`/suppliers/${id}`, { method: 'DELETE' }),
+  receive: (b: {
+    supplierId: string | null;
+    note: string | null;
+    items: Array<{ productId: string; quantity: number; costHellers?: number | null }>;
+  }) => inv<unknown>('/receipts', post(b)),
+  stocktake: (b: { note: string | null; items: Array<{ productId: string; counted: number }> }) =>
+    inv<Array<{ productId: string; stock: number; difference: number }>>('/stocktakes', post(b)),
+  writeOff: (b: { productId: string; quantity: number; note: string }) =>
+    inv<unknown>('/writeoffs', post(b)),
+  movements: () => inv<StockMovement[]>('/movements'),
+  lowStock: () => inv<LowStockRow[]>('/low-stock'),
+  getUsage: (serviceId: string) =>
+    inv<Array<{ productId: string; productName: string; quantity: number }>>(
+      `/service-usage/${serviceId}`,
+    ),
+  setUsage: (serviceId: string, items: Array<{ productId: string; quantity: number }>) =>
+    inv<unknown>(`/service-usage/${serviceId}`, post({ items }, 'PUT')),
+};
 
 export interface PosSale {
   id: string;
