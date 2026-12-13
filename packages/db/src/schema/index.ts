@@ -67,3 +67,4 @@ export * from './contact-messages.js';
 export * from './client-photos.js';
 export * from './promo-codes.js';
 export * from './service-price-history.js';
+export * from './shared-locations.js';

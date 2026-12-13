@@ -2583,6 +2583,12 @@ export interface TenantTheme {
   customCss?: string;
 }
 
+/** Veřejný název salonu (pro grafiku a letáky). */
+export async function getPublicTenantName(slug: string): Promise<string> {
+  const { data } = await fetchApi<{ data: { name: string } }>(`/public/${slug}`, undefined, false);
+  return data.name;
+}
+
 export async function getTheme(): Promise<TenantTheme> {
   const { data } = await fetchApi<{ data: TenantTheme }>(`/admin/theme`);
   return data;
@@ -3605,6 +3611,29 @@ export async function revokeCalendarConnection(id: string): Promise<void> {
 }
 
 // ─── Věrnostní program (bod 19 plánu BARBER) ──────────────────────────
+
+export interface SharedLocation {
+  id: string;
+  code: string;
+  name: string;
+  address: string | null;
+  isHost: boolean;
+  inviteCode: string | null;
+  members: Array<{ tenantId: string; name: string; slug: string; joinedAt: string }>;
+}
+
+const sl = <T>(path: string, init?: RequestInit) =>
+  fetchApi<{ data: T }>(`/admin/shared-location${path}`, init).then((r) => r.data);
+
+export const sharedLocationApi = {
+  get: () => sl<SharedLocation | null>(''),
+  create: (b: { name: string; address: string | null }) =>
+    sl<SharedLocation>('', { method: 'POST', body: JSON.stringify(b) }),
+  join: (inviteCode: string) =>
+    sl<SharedLocation>('/join', { method: 'POST', body: JSON.stringify({ inviteCode }) }),
+  leave: () => sl<unknown>('/leave', { method: 'POST' }),
+  remove: (tenantId: string) => sl<unknown>(`/members/${tenantId}`, { method: 'DELETE' }),
+};
 
 export interface RolePermissionSet {
   seeAllCalendars: boolean;

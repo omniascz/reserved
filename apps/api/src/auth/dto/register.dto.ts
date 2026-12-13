@@ -13,7 +13,9 @@ export const RegisterSchema = z.object({
     .string()
     .min(2)
     .max(32)
-    .regex(SLUG_REGEX, 'Slug musí být kebab-case (a-z, 0-9, pomlčka), začínat písmenem.'),
+    .regex(SLUG_REGEX, 'Slug musí být kebab-case (a-z, 0-9, pomlčka), začínat písmenem.')
+    // /misto/<kód> ve widgetu = veřejná stránka sdílené provozovny.
+    .refine((s) => s !== 'misto', 'Tento název adresy je rezervovaný.'),
   tenantName: z.string().min(2).max(200),
   email: z.string().email().max(255),
   password: z

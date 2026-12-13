@@ -72,6 +72,12 @@ const GROUPS: NavGroup[] = [
       },
       { href: '/reviews', label: 'Recenze', description: 'Hodnocení od zákazníků', badge: 'new' },
       {
+        href: '/graphics',
+        label: 'Grafika a letáky',
+        description: 'Příspěvky na sítě, ceník, leták s QR kódem',
+        badge: 'new',
+      },
+      {
         href: '/campaigns',
         label: 'Kampaně',
         description: 'Nabídky zákazníkům se souhlasem',

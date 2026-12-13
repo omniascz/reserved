@@ -61,6 +61,7 @@ import { PassesModule } from './passes/passes.module.js';
 import { PayrollModule } from './payroll/payroll.module.js';
 import { PosModule } from './pos/pos.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
+import { SharedLocationsModule } from './shared-locations/shared-locations.module.js';
 import { SeriesModule } from './series/series.module.js';
 import { ServicesModule } from './services/services.module.js';
 import { StaysModule } from './stays/stays.module.js';
@@ -163,6 +164,7 @@ import { TenantMiddleware } from './tenant/tenant.middleware.js';
     ContentModule,
     PosModule,
     InventoryModule,
+    SharedLocationsModule,
     StaysModule,
     TableReservationsModule,
     ServicePeriodsModule,
@@ -210,6 +212,8 @@ export class AppModule implements NestModule {
         { path: 'admin/(.*)', method: RequestMethod.ALL },
         { path: 'platform/(.*)', method: RequestMethod.ALL },
         { path: 'public/(.*)', method: RequestMethod.ALL },
+        // Veřejná stránka sdílené provozovny – víc salonů, tenant se neurčuje.
+        { path: 'public-location/(.*)', method: RequestMethod.ALL },
         // External API klíče nesou tenantId v key recordu, takže middleware
         // pro tenant resolution z URL/hostu zde nepoužíváme.
         { path: 'external/(.*)', method: RequestMethod.ALL },

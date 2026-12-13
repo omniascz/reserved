@@ -67,6 +67,14 @@ const TILES: Tile[] = [
     group: 'operations',
   },
   {
+    href: '/settings/shared-location',
+    icon: '🏢',
+    title: 'Sdílená provozovna',
+    description: 'Pronájem křesla: víc podniků na jedné adrese se společnou stránkou.',
+    badge: 'new',
+    group: 'operations',
+  },
+  {
     href: '/settings/permissions',
     icon: '🔐',
     title: 'Oprávnění rolí',

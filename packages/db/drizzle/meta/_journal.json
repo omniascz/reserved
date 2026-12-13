@@ -715,6 +715,13 @@
       "when": 1797195341729,
       "tag": "0101_sklad",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797195800133,
+      "tag": "0102_sdilena_provozovna",
+      "breakpoints": true
     }
   ]
 }

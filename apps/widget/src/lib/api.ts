@@ -57,6 +57,21 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+// ─── Sdílená provozovna (pronájem křesla) ────────────────────────────
+
+export interface SharedLocationView {
+  name: string;
+  address: string | null;
+  businesses: Array<{ name: string; slug: string }>;
+}
+
+export async function getSharedLocation(code: string): Promise<SharedLocationView> {
+  const { data } = await fetchApi<{ data: SharedLocationView }>(
+    `/public-location/${encodeURIComponent(code)}`,
+  );
+  return data;
+}
+
 // ─── Tenant info ──────────────────────────────────────────────────────
 
 export interface TenantTheme {
