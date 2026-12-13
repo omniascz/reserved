@@ -1,3 +1,4 @@
+import { RolePermissionsInterceptor } from '../permissions/role-permissions.interceptor.js';
 import {
   Body,
   Controller,
@@ -10,6 +11,7 @@ import {
   Patch,
   Post,
   Query,
+  UseInterceptors,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
@@ -33,6 +35,7 @@ import {
 } from './dto/customer.dto.js';
 
 @Controller('admin/customers')
+@UseInterceptors(RolePermissionsInterceptor)
 export class CustomersController {
   constructor(
     @Inject(CustomersService) private readonly svc: CustomersService,

@@ -46,6 +46,8 @@ export function ContactStep({
   const [note, setNote] = useState('');
   const [marketing, setMarketing] = useState(false);
   const [forOther, setForOther] = useState(false);
+  const mobile = service.mobile?.enabled ? service.mobile : null;
+  const [visitAddress, setVisitAddress] = useState('');
   const [otherName, setOtherName] = useState('');
   const [otherRelation, setOtherRelation] = useState<
     'child' | 'partner' | 'parent' | 'friend' | 'other'
@@ -126,6 +128,7 @@ export function ContactStep({
         customerNote: note || null,
         marketingOptIn: marketing,
         promoCode,
+        visitAddress: mobile ? visitAddress.trim() : null,
         forPerson:
           forOther && otherName.trim().length >= 2
             ? { name: otherName.trim(), relation: otherRelation }
@@ -203,6 +206,11 @@ export function ContactStep({
             {quote?.surcharge && (
               <div className="text-xs text-amber-700">{quote.surcharge.label}</div>
             )}
+            {mobile && mobile.travelFeeHellers > 0 && (
+              <div className="text-xs text-slate-700" data-testid="travel-fee">
+                + {t('mobile.fee')} {formatPrice(mobile.travelFeeHellers, service.currency)}
+              </div>
+            )}
             {quote?.discount && (
               <div className="text-xs text-emerald-700">{quote.discount.label}</div>
             )}
@@ -275,6 +283,29 @@ export function ContactStep({
             className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
+
+        {mobile && (
+          <div data-testid="visit-address">
+            <label className="block text-sm font-medium mb-1" htmlFor="visit-address">
+              {t('mobile.address')} *
+            </label>
+            <input
+              id="visit-address"
+              value={visitAddress}
+              onChange={(e) => setVisitAddress(e.target.value)}
+              required
+              minLength={5}
+              maxLength={300}
+              autoComplete="street-address"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+            {mobile.areaNote && (
+              <p className="text-xs text-slate-500 mt-1">
+                {t('mobile.area')} {mobile.areaNote}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="text-sm text-slate-700 space-y-2" data-testid="for-other">
           <label className="flex items-center gap-2">

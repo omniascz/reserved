@@ -43,6 +43,10 @@ interface FormState {
   windowTo: string;
   /** Varianty; cena v Kč jako text (editace), id u existujících. */
   variants: Array<{ id?: string; name: string; durationMinutes: number; priceKc: string }>;
+  /** Výjezd ke klientovi: poplatek za cestu v Kč (text kvůli editaci). */
+  mobileEnabled: boolean;
+  travelFeeKc: string;
+  areaNote: string;
 }
 
 const DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
@@ -68,6 +72,9 @@ const EMPTY_FORM: FormState = {
   windowFrom: '',
   windowTo: '',
   variants: [],
+  mobileEnabled: false,
+  travelFeeKc: '0',
+  areaNote: '',
 };
 
 function formatPrice(hellers: number): string {
@@ -174,6 +181,9 @@ export default function ServicesPage() {
         durationMinutes: v.durationMinutes,
         priceKc: String(v.priceHellers / 100),
       })),
+      mobileEnabled: !!s.metadata?.mobile?.enabled,
+      travelFeeKc: String((s.metadata?.mobile?.travelFeeHellers ?? 0) / 100),
+      areaNote: s.metadata?.mobile?.areaNote ?? '',
     });
   }
 
@@ -213,6 +223,16 @@ export default function ServicesPage() {
             durationMinutes: v.durationMinutes,
             priceHellers: Math.round(Number(v.priceKc.replace(',', '.')) * 100),
           })),
+        mobile: editing.mobileEnabled
+          ? {
+              enabled: true,
+              travelFeeHellers: Math.max(
+                0,
+                Math.round(Number(editing.travelFeeKc.replace(',', '.')) * 100) || 0,
+              ),
+              areaNote: editing.areaNote.trim() || null,
+            }
+          : null,
       };
       if (editing.id) {
         await updateService(editing.id, { ...payload, isActive: editing.isActive });
@@ -457,6 +477,39 @@ export default function ServicesPage() {
                   >
                     + Přidat variantu
                   </button>
+                </div>
+                <div className="md:col-span-2 space-y-2 text-sm" data-testid="service-mobile">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={editing.mobileEnabled}
+                      onChange={(e) => setEditing({ ...editing, mobileEnabled: e.target.checked })}
+                    />
+                    Výjezd ke klientovi (klient zadá adresu)
+                  </label>
+                  {editing.mobileEnabled && (
+                    <div className="flex flex-wrap gap-3">
+                      <label>
+                        Poplatek za cestu (Kč){' '}
+                        <input
+                          inputMode="decimal"
+                          value={editing.travelFeeKc}
+                          onChange={(e) => setEditing({ ...editing, travelFeeKc: e.target.value })}
+                          className="w-24 border border-slate-300 rounded px-2 py-1"
+                        />
+                      </label>
+                      <label className="flex-1 min-w-48">
+                        Kam jezdíte{' '}
+                        <input
+                          value={editing.areaNote}
+                          placeholder="např. Praha 1–10"
+                          maxLength={200}
+                          onChange={(e) => setEditing({ ...editing, areaNote: e.target.value })}
+                          className="w-full border border-slate-300 rounded px-2 py-1"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
                 <div className="md:col-span-2" data-testid="service-window">
                   <span className="block text-sm font-medium mb-1">

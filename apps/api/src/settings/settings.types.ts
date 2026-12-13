@@ -140,6 +140,31 @@ export function extractNotificationSettings(settings: unknown): NotificationSett
   return result.data;
 }
 
+// ─── Doladění oprávnění rolí (Booksy mezera 15) ───────────────────────
+// Výchozí hodnoty = dosavadní chování (nic se nezmění, dokud salon nepřepne).
+
+const PermissionSetSchema = z.object({
+  /** Vidí rezervace všech pracovníků (jinak jen své). */
+  seeAllCalendars: z.boolean().default(true),
+  /** Vidí e-mail a telefon klientů. */
+  seeClientContacts: z.boolean().default(true),
+  /** Smí zakládat, měnit a rušit rezervace. */
+  manageBookings: z.boolean().default(true),
+});
+export type PermissionSet = z.infer<typeof PermissionSetSchema>;
+
+export const RolePermissionsSchema = z.object({
+  employee: PermissionSetSchema.default({}),
+  receptionist: PermissionSetSchema.default({}),
+});
+export type RolePermissions = z.infer<typeof RolePermissionsSchema>;
+
+export function extractRolePermissions(settings: unknown): RolePermissions {
+  const raw = (settings as Record<string, unknown> | null)?.permissions ?? {};
+  const r = RolePermissionsSchema.safeParse(raw);
+  return r.success ? r.data : RolePermissionsSchema.parse({});
+}
+
 // ─── Loyalty settings (sprint 10.8) ────────────────────────────────────
 
 export const LoyaltySettingsSchema = z.object({

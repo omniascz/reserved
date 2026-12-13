@@ -22,6 +22,9 @@ import {
   PaymentSettingsSchema,
   extractBookingRules,
   extractLoyaltySettings,
+  extractRolePermissions,
+  RolePermissionsSchema,
+  type RolePermissions,
   extractMeetingSettings,
   extractNotificationSettings,
   extractPaymentSettings,
@@ -257,6 +260,37 @@ export class SettingsService {
   }
 
   // ─── Loyalty (sprint 10.8) ──────────────────────────────────────────
+
+  async getRolePermissions(tenantId: string, userId: string, role: AppRole) {
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [t] = await tx
+        .select({ settings: schema.tenants.settings })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1);
+      return extractRolePermissions(t?.settings);
+    });
+  }
+
+  async updateRolePermissions(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    input: RolePermissions,
+  ): Promise<RolePermissions> {
+    assertCanManage(role);
+    const parsed = RolePermissionsSchema.parse(input);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      await tx
+        .update(schema.tenants)
+        .set({
+          settings: sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ permissions: parsed })}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.tenants.id, tenantId));
+      return parsed;
+    });
+  }
 
   async getLoyaltySettings(
     tenantId: string,

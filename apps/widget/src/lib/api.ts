@@ -117,6 +117,8 @@ export interface PublicService {
   addons?: { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[];
   /** Varianty služby (vlastní délka a cena); je-li jich víc než 0, jedna se musí vybrat. */
   variants?: { id: string; name: string; durationMinutes: number; priceHellers: number }[];
+  /** Výjezd ke klientovi (null = v salonu). */
+  mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
 }
 
 export async function listServices(slug: string): Promise<PublicService[]> {
@@ -293,6 +295,8 @@ export async function confirmBooking(
       name: string;
       relation: 'child' | 'partner' | 'parent' | 'friend' | 'other';
     } | null;
+    /** Adresa klienta u služby s výjezdem. */
+    visitAddress?: string | null;
   },
 ): Promise<BookingConfirmation> {
   const { data } = await fetchApi<{ data: BookingConfirmation }>(`/public/${slug}/bookings`, {

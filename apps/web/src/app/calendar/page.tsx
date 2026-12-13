@@ -890,6 +890,16 @@ function BookingModal({
             <Row label="Důvod zrušení" value={booking.cancelledReason} />
           )}
           {booking.customerNote && <Row label="Poznámka klienta" value={booking.customerNote} />}
+          {typeof booking.metadata?.visitAddress === 'string' && (
+            <Row
+              label="Výjezd na adresu"
+              value={`${booking.metadata.visitAddress}${
+                typeof booking.metadata.travelFeeHellers === 'number'
+                  ? ` (doprava ${(booking.metadata.travelFeeHellers / 100).toLocaleString('cs-CZ')} Kč)`
+                  : ''
+              }`}
+            />
+          )}
         </dl>
 
         <PendingApproval

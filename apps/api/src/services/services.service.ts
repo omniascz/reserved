@@ -197,6 +197,7 @@ export class ServicesService {
               ...(dto.priceType && { priceType: dto.priceType }),
               ...(dto.bookingWindow && { bookingWindow: dto.bookingWindow }),
               ...(dto.variants?.length && { variants: withVariantIds(dto.variants) }),
+              ...(dto.mobile && { mobile: dto.mobile }),
             },
           })
           .returning();
@@ -241,7 +242,8 @@ export class ServicesService {
           // Klíče v metadata měnit jednotlivě (ostatní metadata zůstanou).
           ...(dto.priceType !== undefined ||
           dto.bookingWindow !== undefined ||
-          dto.variants !== undefined
+          dto.variants !== undefined ||
+          dto.mobile !== undefined
             ? {
                 metadata: sql`coalesce(${schema.services.metadata}, '{}'::jsonb) || ${JSON.stringify(
                   {
@@ -250,6 +252,7 @@ export class ServicesService {
                     ...(dto.variants !== undefined && {
                       variants: dto.variants?.length ? withVariantIds(dto.variants) : null,
                     }),
+                    ...(dto.mobile !== undefined && { mobile: dto.mobile }),
                   },
                 )}::jsonb`,
               }

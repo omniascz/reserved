@@ -34,6 +34,8 @@ export const ConfirmBookingSchema = z
       })
       .optional()
       .nullable(),
+    /** Adresa klienta u služby s výjezdem. */
+    visitAddress: z.string().trim().min(5).max(300).optional().nullable(),
   })
   .refine(emailOrPhone, EMAIL_OR_PHONE);
 export type ConfirmBookingDto = z.infer<typeof ConfirmBookingSchema>;

@@ -100,6 +100,9 @@ export const messages = {
     'relation.friend': 'kamarád/ka',
     'relation.other': 'jiný',
     'confirm.pending': 'Salon rezervaci ještě potvrdí — pošleme vám zprávu.',
+    'mobile.fee': 'doprava',
+    'mobile.address': 'Adresa, kam přijedeme',
+    'mobile.area': 'Jezdíme:',
     'intake.saved': 'Formulář uložen. Děkujeme.',
     'intake.signatureMissing': 'Chybí podpis.',
     'promo.referral':
@@ -239,6 +242,9 @@ export const messages = {
     'relation.friend': 'friend',
     'relation.other': 'other',
     'confirm.pending': 'The salon still has to confirm the booking — we will let you know.',
+    'mobile.fee': 'travel',
+    'mobile.address': 'Address where we come',
+    'mobile.area': 'We travel to:',
     'intake.saved': 'Form saved. Thank you.',
     'intake.signatureMissing': 'Signature missing.',
     'promo.referral':

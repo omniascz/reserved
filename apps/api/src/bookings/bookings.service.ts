@@ -280,7 +280,18 @@ export class BookingsService {
             error: { code: 'PROMO_INVALID', message: 'Slevový kód je vyčerpaný.' },
           });
         }
-        const finalPriceHellers = pricedHellers - (applied?.discountHellers ?? 0);
+        // Výjezd ke klientovi: adresa povinná, poplatek za cestu se nezlevňuje.
+        const mobile = (
+          service.metadata as { mobile?: { enabled: boolean; travelFeeHellers: number } } | null
+        )?.mobile;
+        const travelFeeHellers = mobile?.enabled ? mobile.travelFeeHellers : 0;
+        if (mobile?.enabled && !dto.visitAddress) {
+          throw new BadRequestException({
+            error: { code: 'VISIT_ADDRESS_REQUIRED', message: 'Vyplňte adresu, kam máme přijet.' },
+          });
+        }
+        const finalPriceHellers =
+          pricedHellers - (applied?.discountHellers ?? 0) + travelFeeHellers;
 
         // 3. Vytvoř booking — hold je jen měkký zámek (nehlídá existující
         //    rezervace), finální ochranu proti dvojí rezervaci dává DB EXCLUDE
@@ -323,6 +334,10 @@ export class BookingsService {
                 }),
                 ...(holdAddons.length > 0 && { addons: holdAddons }),
                 ...(surcharge && { priceSurcharge: surcharge }),
+                ...(mobile?.enabled && {
+                  visitAddress: dto.visitAddress,
+                  travelFeeHellers,
+                }),
                 ...(applied && {
                   priceDiscount: { ...applied, priceBeforeHellers: pricedHellers },
                 }),

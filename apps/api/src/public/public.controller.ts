@@ -126,6 +126,12 @@ export class PublicController {
           variants: sql<
             { id: string; name: string; durationMinutes: number; priceHellers: number }[]
           >`coalesce(nullif(${schema.services.metadata}->'variants', 'null'::jsonb), '[]'::jsonb)`,
+          /** Výjezd ke klientovi (null = služba v salonu). */
+          mobile: sql<{
+            enabled: boolean;
+            travelFeeHellers: number;
+            areaNote?: string | null;
+          } | null>`nullif(${schema.services.metadata}->'mobile', 'null'::jsonb)`,
           addons: sql<
             { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[]
           >`coalesce((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'extraMinutes', a.extra_minutes, 'extraPriceHellers', a.extra_price_hellers) ORDER BY a.sort_order, a.name) FROM service_addons a WHERE a.service_id = services.id AND a.is_active), '[]'::json)`,

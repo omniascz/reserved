@@ -69,6 +69,16 @@ export const CreateServiceSchema = z.object({
     .max(10)
     .nullable()
     .optional(),
+  /** Výjezd ke klientovi: služba se dělá na adrese klienta, za cestu pevný poplatek. */
+  mobile: z
+    .object({
+      enabled: z.boolean(),
+      travelFeeHellers: z.number().int().min(0).max(10_000_000),
+      /** Kam salon jezdí (zobrazí se klientovi), např. „Praha 1–10“. */
+      areaNote: z.string().trim().max(200).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type CreateServiceDto = z.infer<typeof CreateServiceSchema>;
 

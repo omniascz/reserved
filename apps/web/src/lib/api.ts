@@ -386,6 +386,7 @@ export interface AdminServiceFull extends AdminService {
     priceType?: 'fixed' | 'from' | 'free';
     bookingWindow?: { days: number[]; from: string; to: string };
     variants?: ServiceVariant[] | null;
+    mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
   } | null;
 }
 
@@ -452,6 +453,7 @@ export async function createService(input: {
   priceType?: 'fixed' | 'from' | 'free';
   bookingWindow?: { days: number[]; from: string; to: string } | null;
   variants?: Array<Omit<ServiceVariant, 'id'> & { id?: string }> | null;
+  mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
 }): Promise<AdminServiceFull> {
   const { data } = await fetchApi<{ data: AdminServiceFull }>(`/admin/services`, {
     method: 'POST',
@@ -3603,6 +3605,29 @@ export async function revokeCalendarConnection(id: string): Promise<void> {
 }
 
 // ─── Věrnostní program (bod 19 plánu BARBER) ──────────────────────────
+
+export interface RolePermissionSet {
+  seeAllCalendars: boolean;
+  seeClientContacts: boolean;
+  manageBookings: boolean;
+}
+export interface RolePermissions {
+  employee: RolePermissionSet;
+  receptionist: RolePermissionSet;
+}
+
+export async function getRolePermissions(): Promise<RolePermissions> {
+  const { data } = await fetchApi<{ data: RolePermissions }>('/admin/settings/permissions');
+  return data;
+}
+
+export async function updateRolePermissions(input: RolePermissions): Promise<RolePermissions> {
+  const { data } = await fetchApi<{ data: RolePermissions }>('/admin/settings/permissions', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
 
 export interface StampCardSettings {
   enabled: boolean;

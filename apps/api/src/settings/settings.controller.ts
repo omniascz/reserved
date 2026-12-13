@@ -11,6 +11,7 @@ import {
   MeetingSettingsSchema,
   NotificationSettingsSchema,
   PaymentSettingsSchema,
+  RolePermissionsSchema,
 } from './settings.types.js';
 import { CancellationPolicySchema } from './cancellation-policy.js';
 
@@ -86,6 +87,21 @@ export class SettingsController {
   ) {
     const data = await this.svc.updateNotificationSettings(user.tenantId, user.sub, user.role, dto);
     return { data };
+  }
+
+  @Get('permissions')
+  async getPermissions(@CurrentUser() user: AccessTokenPayload) {
+    return { data: await this.svc.getRolePermissions(user.tenantId, user.sub, user.role) };
+  }
+
+  @Put('permissions')
+  async updatePermissions(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(RolePermissionsSchema)) dto: z.infer<typeof RolePermissionsSchema>,
+  ) {
+    return {
+      data: await this.svc.updateRolePermissions(user.tenantId, user.sub, user.role, dto),
+    };
   }
 
   @Get('loyalty')
