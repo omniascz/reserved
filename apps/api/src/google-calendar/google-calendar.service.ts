@@ -67,7 +67,7 @@ interface BookingForSync {
   startsAt: Date;
   endsAt: Date;
   customerName: string;
-  customerEmail: string;
+  customerEmail: string | null;
   customerPhone: string | null;
   serviceName?: string;
   referenceCode: string;

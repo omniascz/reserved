@@ -2,38 +2,73 @@ import { z } from 'zod';
 
 const CZ_PHONE = /^\+?[\d\s\-()]{7,20}$/;
 
-export const ConfirmBookingSchema = z.object({
-  /** Token z předchozího POST /holds. */
-  sessionToken: z.string().min(32).max(64),
-  /** Jméno zákazníka — pro audit zůstává i kdyby smazal účet. */
-  customerName: z.string().min(2).max(200),
-  customerEmail: z.string().email().max(255),
-  customerPhone: z.string().regex(CZ_PHONE).optional().nullable(),
-  /** Volitelná poznámka klienta. */
-  customerNote: z.string().max(2000).optional().nullable(),
-  /** Volitelně přihlášený customer (z customer JWT). Zatím vždy null. */
-  customerUserId: z.string().uuid().optional().nullable(),
-});
+/** Kontakt: stačí e-mail, nebo telefon (barbershop — rezervace po telefonu). */
+const emailOrPhone = (d: { customerEmail?: string | null; customerPhone?: string | null }) =>
+  Boolean(d.customerEmail || d.customerPhone);
+const EMAIL_OR_PHONE = {
+  message: 'Vyplňte e-mail, nebo telefon.',
+  path: ['customerEmail'],
+};
+
+export const ConfirmBookingSchema = z
+  .object({
+    /** Token z předchozího POST /holds. */
+    sessionToken: z.string().min(32).max(64),
+    /** Jméno zákazníka — pro audit zůstává i kdyby smazal účet. */
+    customerName: z.string().min(2).max(200),
+    customerEmail: z.string().email().max(255).optional().nullable(),
+    customerPhone: z.string().regex(CZ_PHONE).optional().nullable(),
+    /** Volitelná poznámka klienta. */
+    customerNote: z.string().max(2000).optional().nullable(),
+    /** Souhlas s novinkami a nabídkami zaškrtnutý ve widgetu (false = beze změny). */
+    marketingOptIn: z.boolean().default(false),
+    /** Slevový kód z widgetu (neplatný → 400 PROMO_INVALID). */
+    promoCode: z.string().trim().max(40).optional().nullable(),
+    /** Volitelně přihlášený customer (z customer JWT). Zatím vždy null. */
+    customerUserId: z.string().uuid().optional().nullable(),
+  })
+  .refine(emailOrPhone, EMAIL_OR_PHONE);
 export type ConfirmBookingDto = z.infer<typeof ConfirmBookingSchema>;
 
 // ─── Admin DTOs ────────────────────────────────────────────────────────
 
-export const AdminCreateBookingSchema = z.object({
-  serviceId: z.string().uuid(),
-  employeeId: z.string().uuid(),
-  branchId: z.string().uuid().optional(),
-  customerName: z.string().min(2).max(200),
-  customerEmail: z.string().email().max(255),
-  customerPhone: z.string().regex(CZ_PHONE).optional().nullable(),
-  startsAt: z.string().datetime(),
-  customerNote: z.string().max(2000).optional().nullable(),
-  internalNote: z.string().max(2000).optional().nullable(),
-  /** Skipnout email confirmation (admin např. volá telefonicky). */
-  skipEmail: z.boolean().default(false),
-  /** Motor 1 (10.21): zdroje, které rezervace zamkne (místnost, technika…). */
-  resourceIds: z.array(z.string().uuid()).max(20).default([]),
-});
+export const AdminCreateBookingSchema = z
+  .object({
+    serviceId: z.string().uuid(),
+    employeeId: z.string().uuid(),
+    branchId: z.string().uuid().optional(),
+    customerName: z.string().min(2).max(200),
+    customerEmail: z.string().email().max(255).optional().nullable(),
+    customerPhone: z.string().regex(CZ_PHONE).optional().nullable(),
+    startsAt: z.string().datetime(),
+    /** Délka této rezervace v minutách; bez ní podle zaměstnance / služby. */
+    durationMinutes: z.number().int().min(5).max(1440).optional(),
+    customerNote: z.string().max(2000).optional().nullable(),
+    internalNote: z.string().max(2000).optional().nullable(),
+    /** Skipnout email confirmation (admin např. volá telefonicky). */
+    skipEmail: z.boolean().default(false),
+    /** Motor 1 (10.21): zdroje, které rezervace zamkne (místnost, technika…). */
+    resourceIds: z.array(z.string().uuid()).max(20).default([]),
+    /** Zákazník z ulice (bez objednání): kontakt nepovinný, karta zákazníka se nezakládá. */
+    walkIn: z.boolean().default(false),
+    /** Doplňky služby (prodlouží délku a přičtou cenu, pokud nejsou zadané ručně). */
+    addonIds: z.array(z.string().uuid()).max(10).optional(),
+    /** Ručně zadaná cena v haléřích (jinak podle ceníku / holiče). */
+    priceHellers: z.number().int().min(0).max(100_000_000).optional(),
+  })
+  .refine((d) => d.walkIn || emailOrPhone(d), EMAIL_OR_PHONE);
 export type AdminCreateBookingDto = z.infer<typeof AdminCreateBookingSchema>;
+
+/** Úprava rezervace z detailu v kalendáři (cena, poznámka, příchod zákazníka). */
+export const UpdateBookingDetailsSchema = z
+  .object({
+    priceHellers: z.number().int().min(0).max(100_000_000).optional(),
+    internalNote: z.string().max(2000).nullable().optional(),
+    /** true = zákazník dorazil (čeká na křesle), false = zrušit značku. */
+    arrived: z.boolean().optional(),
+  })
+  .refine((d) => Object.keys(d).length > 0, 'Nic ke změně.');
+export type UpdateBookingDetailsDto = z.infer<typeof UpdateBookingDetailsSchema>;
 
 export const CancelBookingSchema = z.object({
   reason: z.string().max(500).optional().nullable(),
@@ -47,6 +82,8 @@ export const RescheduleBookingSchema = z.object({
   newStartsAt: z.string().datetime(),
   /** Volitelně i nový zaměstnanec (přiřazení jiné kapacitě). */
   newEmployeeId: z.string().uuid().optional(),
+  /** Nová délka rezervace v minutách; bez ní zůstává dosavadní. */
+  newDurationMinutes: z.number().int().min(5).max(1440).optional(),
   reason: z.string().max(500).optional().nullable(),
   notifyCustomer: z.boolean().default(true),
 });

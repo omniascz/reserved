@@ -1,9 +1,12 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { DbModule } from '../db/db.module.js';
+import { TwoFactorController } from './two-factor.controller.js';
 import { EmailModule } from '../email/email.module.js';
 import { AuthConfig } from './auth.config.js';
 import { AuthController } from './auth.controller.js';
+import { TeamUsersController } from './team-users.controller.js';
+import { AccountAccessService } from './account-access.service.js';
 import { AuthService } from './auth.service.js';
 import { AccountLockoutService } from './account-lockout.service.js';
 import { EmailVerificationService } from './email-verification.service.js';
@@ -19,13 +22,14 @@ import { JwtGuard } from './jwt.guard.js';
   // EmailModule kvůli ověřovacímu e-mailu po registraci — dosud registrace
   // neposílala vůbec nic.
   imports: [DbModule, EmailModule],
-  controllers: [AuthController],
+  controllers: [AuthController, TeamUsersController, TwoFactorController],
   providers: [
     AuthConfig,
     JwtService,
     AuthService,
     AccountLockoutService,
     EmailVerificationService,
+    AccountAccessService,
     {
       provide: APP_GUARD,
       useFactory: (jwt: JwtService, reflector: Reflector) => new JwtGuard(jwt, reflector),

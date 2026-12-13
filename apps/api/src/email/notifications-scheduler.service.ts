@@ -4,6 +4,7 @@
 // Použití: reminder 24h před rezervací, reaktivační kampaně po N dnech bez
 // aktivity, narozeninový email v den narozenin atd.
 
+import { loadTemplateOverride } from './template-override.js';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { schema } from '@reserved/db';
 import { serviceContext } from '@reserved/rls-multitenancy';
@@ -40,7 +41,11 @@ export class NotificationsScheduler {
   constructor(@Inject(DbService) private readonly dbService: DbService) {}
 
   async scheduleEmail(input: ScheduleEmailInput): Promise<{ id: string }> {
-    const { subject, body } = renderEmail(input.templateCode, input.vars);
+    const { subject, body } = renderEmail(
+      input.templateCode,
+      input.vars,
+      await loadTemplateOverride(this.dbService, input.tenantId, input.templateCode),
+    );
 
     const inserted = await this.dbService.withRlsContext(
       serviceContext(input.tenantId),

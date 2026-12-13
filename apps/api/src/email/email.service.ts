@@ -2,6 +2,7 @@
 // nodemailer (Mailhog v dev, real SMTP v prod). Když okamžité odeslání selže,
 // zpráva zůstane 'pending' s `last_error` a pošle ji worker (s opakováním).
 
+import { loadTemplateOverride } from './template-override.js';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { schema } from '@reserved/db';
@@ -54,7 +55,11 @@ export class EmailService implements OnModuleInit {
    * Pokud selže, zůstane 'pending' s plánem za 30 s — dopošle ji notifications worker.
    */
   async enqueue(input: EnqueueEmailInput): Promise<{ id: string; status: string }> {
-    const { subject, body } = renderEmail(input.templateCode, input.vars);
+    const { subject, body } = renderEmail(
+      input.templateCode,
+      input.vars,
+      await loadTemplateOverride(this.dbService, input.tenantId, input.templateCode),
+    );
 
     // 1. Insert do fronty
     const inserted = await this.dbService.withRlsContext(

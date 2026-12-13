@@ -3,6 +3,9 @@
 //   - adminCreate, cancel, reschedule, list (admin flow)
 //   - status historie + email queue v jedné transakci
 
+import { autoDiscount, bestDiscount, promoDiscount } from '../promo-codes/pricing.js';
+import { consumePromo, findValidPromo } from '../promo-codes/promo-lookup.js';
+import { extractBookingRules } from '../settings/settings.types.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -10,7 +13,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import type { Database } from '../db/db.service.js';
 import { type AppRole, type TenantContext, serviceContext } from '@reserved/rls-multitenancy';
@@ -29,12 +32,15 @@ import { BookingRemindersService, type ReminderInput } from '../email/booking-re
 import { OnboardingService } from '../onboarding/onboarding.service.js';
 import { EventBus } from '../rules/events.bus.js';
 import type { BookingEventPayload, TriggerEvent } from '@reserved/rules-engine';
+import { resolveAddons, type ChosenAddon } from '../services/addons.js';
 import type {
   AdminCreateBookingDto,
   CancelBookingDto,
   ConfirmBookingDto,
   RescheduleBookingDto,
+  UpdateBookingDetailsDto,
 } from './dto/booking.dto.js';
+import { employeeServiceTerms } from '../employees/employee-service-terms.js';
 
 const MANAGE_ROLES: AppRole[] = ['owner', 'manager', 'employee', 'receptionist'];
 
@@ -163,6 +169,37 @@ export class BookingsService {
           .where(eq(schema.services.id, hold.serviceId))
           .limit(1);
         const service = svcRows[0]!;
+        const terms = await employeeServiceTerms(tx, hold.employeeId, service);
+
+        // 2a. Zablokovaný zákazník (podle e-mailu i telefonu) se online neobjedná.
+        const contactMatch = [
+          dto.customerEmail
+            ? sql`lower(${schema.customers.email}) = ${dto.customerEmail.toLowerCase()}`
+            : null,
+          dto.customerPhone ? eq(schema.customers.phone, dto.customerPhone) : null,
+        ].filter((c): c is NonNullable<typeof c> => c !== null);
+        if (contactMatch.length > 0) {
+          const [blocked] = await tx
+            .select({ id: schema.customers.id })
+            .from(schema.customers)
+            .where(
+              and(
+                eq(schema.customers.tenantId, tenantId),
+                eq(schema.customers.customerType, 'blocked'),
+                isNull(schema.customers.deletedAt),
+                or(...contactMatch),
+              ),
+            )
+            .limit(1);
+          if (blocked) {
+            throw new ForbiddenException({
+              error: {
+                code: 'CUSTOMER_BLOCKED',
+                message: 'Rezervaci online nejde dokončit. Kontaktujte prosím přímo salon.',
+              },
+            });
+          }
+        }
 
         // 2b. Najdi nebo vytvoř customer entity (sprint 1.7 CRM)
         const nameParts = dto.customerName.trim().split(/\s+/);
@@ -173,14 +210,19 @@ export class BookingsService {
           lastName,
           email: dto.customerEmail,
           phone: dto.customerPhone ?? null,
+          marketingOptIn: dto.marketingOptIn,
+          consentSource: 'widget',
         });
 
         // 2c. Subscription benefity: discount % + exclusive access check.
+        // Doplňky zvolené ve widgetu (uložené v holdu) se přičtou k ceně.
+        const holdAddons = (hold.addons as ChosenAddon[] | null) ?? [];
+        const addonsPrice = holdAddons.reduce((s, a) => s + a.extraPriceHellers, 0);
         const discount = await this.subscriptions.getBookingDiscountFor({
           tenantId,
           customerId,
           serviceId: hold.serviceId,
-          basePriceHellers: service.priceHellers,
+          basePriceHellers: terms.priceHellers + addonsPrice,
         });
         if (discount.requiresExclusiveAccess) {
           throw new ForbiddenException({
@@ -190,6 +232,33 @@ export class BookingsService {
             },
           });
         }
+
+        // 2d. Slevový kód / last-minute / early bird (nesčítají se, bere se výhodnější).
+        const [tenantRow] = await tx
+          .select({ settings: schema.tenants.settings })
+          .from(schema.tenants)
+          .where(eq(schema.tenants.id, tenantId))
+          .limit(1);
+        const pricingRules = extractBookingRules(tenantRow?.settings);
+        let promo = null;
+        if (dto.promoCode) {
+          promo = await findValidPromo(tx, tenantId, dto.promoCode, hold.serviceId);
+          if (!promo) {
+            throw new BadRequestException({
+              error: { code: 'PROMO_INVALID', message: 'Slevový kód neplatí.' },
+            });
+          }
+        }
+        const applied = bestDiscount(
+          promo ? promoDiscount(promo, discount.finalPriceHellers) : null,
+          autoDiscount(pricingRules, hold.startsAt, new Date(), discount.finalPriceHellers),
+        );
+        if (applied?.kind === 'promo' && !(await consumePromo(tx, promo!.id))) {
+          throw new BadRequestException({
+            error: { code: 'PROMO_INVALID', message: 'Slevový kód je vyčerpaný.' },
+          });
+        }
+        const finalPriceHellers = discount.finalPriceHellers - (applied?.discountHellers ?? 0);
 
         // 3. Vytvoř booking — hold je jen měkký zámek (nehlídá existující
         //    rezervace), finální ochranu proti dvojí rezervaci dává DB EXCLUDE
@@ -215,16 +284,20 @@ export class BookingsService {
               bufferStartsAt: hold.bufferStartsAt,
               bufferEndsAt: hold.bufferEndsAt,
               status: 'confirmed',
-              pricePaidHellers: discount.finalPriceHellers,
+              pricePaidHellers: finalPriceHellers,
               currency: service.currency,
               customerNote: dto.customerNote ?? null,
               referenceCode: refCode,
               onlineMeetingUrl: service.isOnline ? service.defaultOnlineMeetingUrl : null,
               metadata: {
                 source: 'public_widget',
+                ...(holdAddons.length > 0 && { addons: holdAddons }),
+                ...(applied && {
+                  priceDiscount: { ...applied, priceBeforeHellers: discount.finalPriceHellers },
+                }),
                 ...(discount.discountPercent > 0 && {
                   subscriptionDiscountPercent: discount.discountPercent,
-                  originalPriceHellers: service.priceHellers,
+                  originalPriceHellers: terms.priceHellers + addonsPrice,
                 }),
               },
             })
@@ -286,23 +359,37 @@ export class BookingsService {
           ? (emp.displayName ?? `${emp.firstName} ${emp.lastName}`)
           : 'Zaměstnanec';
 
-        await this.email.enqueue({
-          tenantId,
-          templateCode: 'booking_confirmed',
-          recipient: dto.customerEmail,
-          relatedBookingId: result.booking.id,
-          vars: {
-            customerName: dto.customerName,
-            serviceName: result.service.name,
-            employeeName,
+        if (dto.customerEmail) {
+          await this.email.enqueue({
+            tenantId,
+            templateCode: 'booking_confirmed',
+            recipient: dto.customerEmail,
+            relatedBookingId: result.booking.id,
+            vars: {
+              customerName: dto.customerName,
+              serviceName: result.service.name,
+              employeeName,
+              tenantName: tenant.name,
+              timeZone: tenant.timezone,
+              startsAt: result.booking.startsAt.toISOString(),
+              endsAt: result.booking.endsAt.toISOString(),
+              referenceCode: result.booking.referenceCode,
+              onlineMeetingUrl: result.booking.onlineMeetingUrl,
+            },
+          });
+        } else {
+          await this.reminders.smsInsteadOfEmail({
+            tenantId,
+            bookingId: result.booking.id,
+            phone: result.booking.customerPhone,
+            templateCode: 'booking_confirmed',
             tenantName: tenant.name,
+            serviceName: result.service.name,
+            startsAt: result.booking.startsAt,
             timeZone: tenant.timezone,
-            startsAt: result.booking.startsAt.toISOString(),
-            endsAt: result.booking.endsAt.toISOString(),
             referenceCode: result.booking.referenceCode,
-            onlineMeetingUrl: result.booking.onlineMeetingUrl,
-          },
-        });
+          });
+        }
 
         // Naplánuj připomínku podle tenant settings (default 24h před)
         await this.scheduleBookingReminders({
@@ -310,7 +397,7 @@ export class BookingsService {
           bookingId: result.booking.id,
           startsAt: result.booking.startsAt,
           endsAt: result.booking.endsAt,
-          customerEmail: dto.customerEmail,
+          customerEmail: dto.customerEmail ?? null,
           customerName: dto.customerName,
           customerPhone: dto.customerPhone ?? null,
           serviceName: result.service.name,
@@ -389,12 +476,15 @@ export class BookingsService {
         conditions.push(eq(schema.bookings.status, filters.status));
       }
 
-      return tx
-        .select()
-        .from(schema.bookings)
-        .where(and(...conditions))
-        .orderBy(asc(schema.bookings.startsAt))
-        .limit(200);
+      return (
+        tx
+          .select()
+          .from(schema.bookings)
+          .where(and(...conditions))
+          .orderBy(asc(schema.bookings.startsAt))
+          // Měsíční pohled kalendáře u více pracovníků snadno přesáhne 200 rezervací.
+          .limit(3000)
+      );
     });
   }
 
@@ -456,8 +546,12 @@ export class BookingsService {
         }
 
         // 3. Compute times + insert
+        // Délka: zadaná u rezervace > vlastní u zaměstnance > podle služby.
+        const terms = await employeeServiceTerms(tx, dto.employeeId, service);
+        const addons = await resolveAddons(tx, tenantId, dto.serviceId, dto.addonIds);
         const startsAt = new Date(dto.startsAt);
-        const endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000);
+        const durationMinutes = dto.durationMinutes ?? terms.durationMinutes + addons.minutes;
+        const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
         const bufferStartsAt = new Date(startsAt.getTime() - service.bufferBeforeMinutes * 60_000);
         const bufferEndsAt = new Date(endsAt.getTime() + service.bufferAfterMinutes * 60_000);
         const refCode = generateReferenceCode();
@@ -468,18 +562,24 @@ export class BookingsService {
         const nameParts = dto.customerName.trim().split(/\s+/);
         const firstName = nameParts[0] ?? dto.customerName;
         const lastName = nameParts.slice(1).join(' ') || firstName;
-        const { id: customerId } = await this.customers.findOrCreate(tx, tenantId, {
-          firstName,
-          lastName,
-          email: dto.customerEmail,
-          phone: dto.customerPhone ?? null,
-        });
+        // Zákazník z ulice bez kontaktu: kartu nezakládat (každý by byl nový „duplikát").
+        const customerId =
+          dto.walkIn && !dto.customerEmail && !dto.customerPhone
+            ? null
+            : (
+                await this.customers.findOrCreate(tx, tenantId, {
+                  firstName,
+                  lastName,
+                  email: dto.customerEmail,
+                  phone: dto.customerPhone ?? null,
+                })
+              ).id;
 
         const discount = await this.subscriptions.getBookingDiscountFor({
           tenantId,
           customerId,
           serviceId: dto.serviceId,
-          basePriceHellers: service.priceHellers,
+          basePriceHellers: terms.priceHellers + addons.priceHellers,
         });
         if (discount.requiresExclusiveAccess) {
           throw new ForbiddenException({
@@ -507,18 +607,24 @@ export class BookingsService {
               bufferStartsAt,
               bufferEndsAt,
               status: 'confirmed',
-              pricePaidHellers: discount.finalPriceHellers,
+              pricePaidHellers: dto.priceHellers ?? discount.finalPriceHellers,
               currency: service.currency,
               customerNote: dto.customerNote ?? null,
               internalNote: dto.internalNote ?? null,
               referenceCode: refCode,
               onlineMeetingUrl: service.isOnline ? service.defaultOnlineMeetingUrl : null,
               metadata: {
-                source: 'admin',
+                source: dto.walkIn ? 'walk_in' : 'admin',
+                ...(addons.items.length > 0 && { addons: addons.items }),
+                ...(dto.walkIn && { arrivedAt: new Date().toISOString() }),
+                ...(dto.priceHellers !== undefined && {
+                  manualPrice: true,
+                  listPriceHellers: discount.finalPriceHellers,
+                }),
                 createdByUserId: userId,
                 ...(discount.discountPercent > 0 && {
                   subscriptionDiscountPercent: discount.discountPercent,
-                  originalPriceHellers: service.priceHellers,
+                  originalPriceHellers: terms.priceHellers,
                 }),
               },
             })
@@ -591,23 +697,37 @@ export class BookingsService {
           : 'Zaměstnanec';
         const tenantName = tenantRows[0]!.name;
 
-        await this.email.enqueue({
-          tenantId,
-          templateCode: 'booking_confirmed',
-          recipient: result.booking.customerEmail,
-          relatedBookingId: result.booking.id,
-          vars: {
-            customerName: result.booking.customerName,
-            serviceName: result.service.name,
-            employeeName,
+        if (result.booking.customerEmail) {
+          await this.email.enqueue({
+            tenantId,
+            templateCode: 'booking_confirmed',
+            recipient: result.booking.customerEmail,
+            relatedBookingId: result.booking.id,
+            vars: {
+              customerName: result.booking.customerName,
+              serviceName: result.service.name,
+              employeeName,
+              tenantName,
+              timeZone: tenantRows[0]!.timezone,
+              startsAt: result.booking.startsAt.toISOString(),
+              endsAt: result.booking.endsAt.toISOString(),
+              referenceCode: result.booking.referenceCode,
+              onlineMeetingUrl: result.booking.onlineMeetingUrl,
+            },
+          });
+        } else {
+          await this.reminders.smsInsteadOfEmail({
+            tenantId,
+            bookingId: result.booking.id,
+            phone: result.booking.customerPhone,
+            templateCode: 'booking_confirmed',
             tenantName,
+            serviceName: result.service.name,
+            startsAt: result.booking.startsAt,
             timeZone: tenantRows[0]!.timezone,
-            startsAt: result.booking.startsAt.toISOString(),
-            endsAt: result.booking.endsAt.toISOString(),
             referenceCode: result.booking.referenceCode,
-            onlineMeetingUrl: result.booking.onlineMeetingUrl,
-          },
-        });
+          });
+        }
 
         // Naplánuj připomínku podle tenant settings
         await this.scheduleBookingReminders({
@@ -772,8 +892,13 @@ export class BookingsService {
           .limit(1);
         const service = svcRows[0]!;
 
+        // Přesun drží délku rezervace (i ručně změněnou); novou délku jde zadat.
+        const oldDurationMinutes = Math.round(
+          (existing.endsAt.getTime() - existing.startsAt.getTime()) / 60_000,
+        );
+        const durationMinutes = dto.newDurationMinutes ?? oldDurationMinutes;
         const newStartsAt = new Date(dto.newStartsAt);
-        const newEndsAt = new Date(newStartsAt.getTime() + service.durationMinutes * 60_000);
+        const newEndsAt = new Date(newStartsAt.getTime() + durationMinutes * 60_000);
         const newBufferStartsAt = new Date(
           newStartsAt.getTime() - service.bufferBeforeMinutes * 60_000,
         );
@@ -804,6 +929,10 @@ export class BookingsService {
               action: 'rescheduled',
               oldStartsAt: existing.startsAt.toISOString(),
               newStartsAt: newStartsAt.toISOString(),
+              ...(durationMinutes !== oldDurationMinutes && {
+                oldDurationMinutes,
+                newDurationMinutes: durationMinutes,
+              }),
             },
           });
 
@@ -871,6 +1000,55 @@ export class BookingsService {
 
   async markNoShow(tenantId: string, userId: string, role: AppRole, bookingId: string) {
     return this.changeStatus(tenantId, userId, role, bookingId, 'no_show', 'booking_no_show');
+  }
+
+  /** Cena, interní poznámka a značka „zákazník dorazil" z detailu rezervace. */
+  async updateDetails(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    bookingId: string,
+    dto: UpdateBookingDetailsDto,
+  ) {
+    return this.dbService.withRlsContext({ tenantId, userId, role }, async (tx) => {
+      const [b] = await tx
+        .select()
+        .from(schema.bookings)
+        .where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.tenantId, tenantId)))
+        .limit(1);
+      if (!b) {
+        throw new NotFoundException({
+          error: { code: 'BOOKING_NOT_FOUND', message: 'Rezervace nenalezena.' },
+        });
+      }
+      if (dto.priceHellers !== undefined && b.status !== 'pending' && b.status !== 'confirmed') {
+        // Po dokončení už z ceny vznikla tržba a provize — měnit jen přes refundaci.
+        throw new BadRequestException({
+          error: {
+            code: 'PRICE_LOCKED',
+            message: 'Cenu lze měnit jen u čekající nebo potvrzené rezervace.',
+          },
+        });
+      }
+      const meta = { ...((b.metadata as Record<string, unknown> | null) ?? {}) };
+      if (dto.priceHellers !== undefined && dto.priceHellers !== b.pricePaidHellers) {
+        if (meta.listPriceHellers === undefined) meta.listPriceHellers = b.pricePaidHellers;
+        meta.manualPrice = true;
+      }
+      if (dto.arrived === true) meta.arrivedAt = new Date().toISOString();
+      if (dto.arrived === false) delete meta.arrivedAt;
+      const [updated] = await tx
+        .update(schema.bookings)
+        .set({
+          ...(dto.priceHellers !== undefined && { pricePaidHellers: dto.priceHellers }),
+          ...(dto.internalNote !== undefined && { internalNote: dto.internalNote }),
+          metadata: meta,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.bookings.id, bookingId))
+        .returning();
+      return updated!;
+    });
   }
 
   async markCompleted(tenantId: string, userId: string, role: AppRole, bookingId: string) {
@@ -978,6 +1156,20 @@ export class BookingsService {
       };
     });
 
+    if (!booking.customerEmail) {
+      await this.reminders.smsInsteadOfEmail({
+        tenantId,
+        bookingId: booking.id,
+        phone: booking.customerPhone,
+        templateCode,
+        tenantName: data.tenant.name,
+        serviceName: data.service.name,
+        startsAt: booking.startsAt,
+        timeZone: data.tenant.timezone,
+        referenceCode: booking.referenceCode,
+      });
+      return;
+    }
     await this.email.enqueue({
       tenantId,
       templateCode,

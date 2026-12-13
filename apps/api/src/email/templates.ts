@@ -128,6 +128,34 @@ nebude účet nikomu k užitku.
 
 Tým {{productName}}`,
   },
+  admin_password_reset: {
+    subject: 'Nové heslo — {{tenantName}}',
+    body: `Dobrý den {{userName}},
+
+někdo (nejspíš vy) požádal o nové heslo k administraci {{tenantName}}.
+Nové heslo si nastavíte zde:
+
+  {{resetUrl}}
+
+Odkaz platí {{expiresInHours}} hodiny a lze ho použít jen jednou.
+Pokud jste o nové heslo nežádali, e-mail ignorujte — staré heslo dál platí.
+
+Tým {{productName}}`,
+  },
+  admin_team_invite: {
+    subject: 'Pozvánka do administrace — {{tenantName}}',
+    body: `Dobrý den {{userName}},
+
+{{tenantName}} vás zve do rezervačního systému {{productName}}.
+Heslo si nastavíte zde:
+
+  {{inviteUrl}}
+
+Odkaz platí {{expiresInHours}} hodin a lze ho použít jen jednou. Pak se přihlásíte
+svým e-mailem a nastaveným heslem.
+
+Tým {{productName}}`,
+  },
   booking_confirmed: {
     subject: 'Potvrzení rezervace — {{tenantName}}',
     body: `Dobrý den {{customerName}},
@@ -245,7 +273,52 @@ function buildOnlineMeetingSection(vars: EmailVars): string {
 `;
 }
 
-export function renderEmail(templateCode: string, vars: EmailVars): EmailTemplate {
+/** Zprávy zákazníkům, jejichž text si salon může upravit (tenants.settings.messageTemplates). */
+export const EDITABLE_TEMPLATES = [
+  'booking_confirmed',
+  'booking_reminder',
+  'booking_rescheduled',
+  'booking_cancelled',
+] as const;
+export type EditableTemplateCode = (typeof EDITABLE_TEMPLATES)[number];
+
+/** Proměnné, které lze v upravitelných šablonách použít. */
+export const TEMPLATE_PLACEHOLDERS = [
+  'customerName',
+  'serviceName',
+  'employeeName',
+  'tenantName',
+  'startsAt',
+  'endsAt',
+  'referenceCode',
+  'onlineMeetingSection',
+  'oldStartsAt',
+  'reason',
+] as const;
+
+export function defaultTemplate(code: EditableTemplateCode): EmailTemplate {
+  return TEMPLATES[code]!;
+}
+
+/** Vlastní text salonu pro šablonu (nebo null = výchozí). */
+export function templateOverrideFromSettings(
+  settings: unknown,
+  templateCode: string,
+): EmailTemplate | null {
+  if (!(EDITABLE_TEMPLATES as readonly string[]).includes(templateCode)) return null;
+  const all = (settings as { messageTemplates?: Record<string, Partial<EmailTemplate>> } | null)
+    ?.messageTemplates;
+  const o = all?.[templateCode];
+  return o && typeof o.subject === 'string' && typeof o.body === 'string'
+    ? { subject: o.subject, body: o.body }
+    : null;
+}
+
+export function renderEmail(
+  templateCode: string,
+  vars: EmailVars,
+  override?: EmailTemplate | null,
+): EmailTemplate {
   // Název produktu je k dispozici ve VŠECH šablonách, i ve vlastních z rules
   // engine — ty ho tím pádem můžou používat taky, aniž by ho někdo psal ručně.
   const znacka = { productName: nazevProduktu() };
@@ -263,7 +336,7 @@ export function renderEmail(templateCode: string, vars: EmailVars): EmailTemplat
     };
   }
 
-  const tpl = TEMPLATES[templateCode];
+  const tpl = override ?? TEMPLATES[templateCode];
   if (!tpl) {
     throw new Error(`Unknown email template: ${templateCode}`);
   }

@@ -1,10 +1,11 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
 import { OnboardingService } from '../onboarding/onboarding.service.js';
 import type {
+  ScheduleOverrideDto,
   CreateEmployeeDto,
   SetWorkingHoursDto,
   UpdateEmployeeDto,
@@ -125,11 +126,14 @@ export class EmployeesService {
 
         // Many-to-many: služby
         if (dto.serviceIds.length > 0) {
+          const terms = new Map((dto.serviceTerms ?? []).map((t) => [t.serviceId, t]));
           await tx.insert(schema.employeeServices).values(
             dto.serviceIds.map((serviceId) => ({
               tenantId,
               employeeId: employee.id,
               serviceId,
+              customDurationMinutes: terms.get(serviceId)?.customDurationMinutes ?? null,
+              customPriceHellers: terms.get(serviceId)?.customPriceHellers ?? null,
             })),
           );
         }
@@ -200,6 +204,17 @@ export class EmployeesService {
       }
 
       if (dto.serviceIds !== undefined) {
+        // Vlastní délka/cena: z požadavku, jinak se ponechá dosavadní hodnota.
+        const previous = await tx
+          .select({
+            serviceId: schema.employeeServices.serviceId,
+            customDurationMinutes: schema.employeeServices.customDurationMinutes,
+            customPriceHellers: schema.employeeServices.customPriceHellers,
+          })
+          .from(schema.employeeServices)
+          .where(eq(schema.employeeServices.employeeId, employeeId));
+        const terms = new Map(previous.map((t) => [t.serviceId, t]));
+        for (const t of dto.serviceTerms ?? []) terms.set(t.serviceId, t);
         await tx
           .delete(schema.employeeServices)
           .where(eq(schema.employeeServices.employeeId, employeeId));
@@ -209,6 +224,8 @@ export class EmployeesService {
               tenantId,
               employeeId,
               serviceId,
+              customDurationMinutes: terms.get(serviceId)?.customDurationMinutes ?? null,
+              customPriceHellers: terms.get(serviceId)?.customPriceHellers ?? null,
             })),
           );
         }
@@ -232,6 +249,78 @@ export class EmployeesService {
         });
       }
     });
+  }
+
+  // ─── Výjimky v rozpisu (volno / jiná směna na konkrétní den) ─────────
+
+  async listOverrides(tenantId: string, userId: string, role: AppRole, employeeId: string) {
+    const today = new Date().toISOString().slice(0, 10);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
+        .select()
+        .from(schema.employeeScheduleOverrides)
+        .where(
+          and(
+            eq(schema.employeeScheduleOverrides.tenantId, tenantId),
+            eq(schema.employeeScheduleOverrides.employeeId, employeeId),
+            gte(schema.employeeScheduleOverrides.date, today),
+          ),
+        )
+        .orderBy(asc(schema.employeeScheduleOverrides.date)),
+    );
+  }
+
+  /** Jedna výjimka na pracovníka a den — novější přepíše starší. */
+  async upsertOverride(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    employeeId: string,
+    dto: ScheduleOverrideDto,
+  ) {
+    assertCanManage(role);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [emp] = await tx
+        .select({ id: schema.employees.id })
+        .from(schema.employees)
+        .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
+        .limit(1);
+      if (!emp)
+        throw new NotFoundException({
+          error: { code: 'EMPLOYEE_NOT_FOUND', message: 'Pracovník nenalezen.' },
+        });
+      const values = {
+        startTime: dto.startTime ?? null,
+        endTime: dto.endTime ?? null,
+        note: dto.note ?? null,
+      };
+      const [row] = await tx
+        .insert(schema.employeeScheduleOverrides)
+        .values({ tenantId, employeeId, date: dto.date, ...values })
+        .onConflictDoUpdate({
+          target: [
+            schema.employeeScheduleOverrides.employeeId,
+            schema.employeeScheduleOverrides.date,
+          ],
+          set: values,
+        })
+        .returning();
+      return row;
+    });
+  }
+
+  async deleteOverride(tenantId: string, userId: string, role: AppRole, overrideId: string) {
+    assertCanManage(role);
+    await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
+        .delete(schema.employeeScheduleOverrides)
+        .where(
+          and(
+            eq(schema.employeeScheduleOverrides.id, overrideId),
+            eq(schema.employeeScheduleOverrides.tenantId, tenantId),
+          ),
+        ),
+    );
   }
 
   // ─── Pracovní doba ───────────────────────────────────────────────────
@@ -293,6 +382,7 @@ export class EmployeesService {
             endTime: d.endTime,
             breakStartTime: d.breakStartTime ?? null,
             breakEndTime: d.breakEndTime ?? null,
+            weekParity: d.weekParity ?? 'all',
           })),
         );
       }

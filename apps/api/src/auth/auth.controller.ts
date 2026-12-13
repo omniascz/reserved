@@ -13,6 +13,13 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { AuthService } from './auth.service.js';
 import { EmailVerificationService } from './email-verification.service.js';
+import { AccountAccessService } from './account-access.service.js';
+import {
+  PasswordResetRequestSchema,
+  PasswordSetSchema,
+  type PasswordResetRequestDto,
+  type PasswordSetDto,
+} from './dto/account-access.dto.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from './auth.types.js';
 import { Public } from './decorators/public.decorator.js';
@@ -66,7 +73,35 @@ export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(EmailVerificationService) private readonly verification: EmailVerificationService,
+    @Inject(AccountAccessService) private readonly access: AccountAccessService,
   ) {}
+
+  /**
+   * POST /api/v1/auth/password-reset — pošle odkaz pro nové heslo.
+   * Odpověď je vždy stejná (nejde podle ní zjistit, jestli účet existuje).
+   */
+  @Public()
+  @Throttle(CITLIVY_LIMIT)
+  @Post('password-reset')
+  @HttpCode(200)
+  async passwordReset(
+    @Req() req: Request,
+    @Body(new ZodValidationPipe(PasswordResetRequestSchema)) dto: PasswordResetRequestDto,
+  ): Promise<{ data: { sent: true } }> {
+    if (req.tenant) await this.access.requestPasswordReset(req.tenant.id, dto.email);
+    return { data: { sent: true } };
+  }
+
+  /** POST /api/v1/auth/password-set — nové heslo z odkazu (obnova i pozvánka). */
+  @Public()
+  @Throttle(CITLIVY_LIMIT)
+  @Post('password-set')
+  @HttpCode(200)
+  async passwordSet(
+    @Body(new ZodValidationPipe(PasswordSetSchema)) dto: PasswordSetDto,
+  ): Promise<{ data: { email: string } }> {
+    return { data: await this.access.setPasswordByToken(dto.token, dto.password) };
+  }
 
   /**
    * POST /api/v1/auth/register

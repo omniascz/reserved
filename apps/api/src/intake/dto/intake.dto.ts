@@ -5,7 +5,7 @@ import { z } from 'zod';
 export const IntakeFieldSchema = z.object({
   key: z.string().min(1).max(64),
   label: z.string().min(1).max(200),
-  type: z.enum(['text', 'textarea', 'select', 'checkbox', 'date']),
+  type: z.enum(['text', 'textarea', 'select', 'checkbox', 'date', 'signature']),
   required: z.boolean().default(false),
   options: z.array(z.string().max(200)).max(50).optional(),
 });

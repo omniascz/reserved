@@ -2,6 +2,8 @@
 // Načte working hours, bookings, holds, blocks, holiday flag a předá pure
 // kalkulátoru.
 
+import { clampToServiceWindow, type ServiceWindow } from './service-window.js';
+import { applyScheduleRules } from './schedule-rules.js';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq, gte, lte, inArray, or, isNull, gt, ne } from 'drizzle-orm';
 import { schema } from '@reserved/db';
@@ -26,6 +28,8 @@ export interface QueryAvailabilityInput {
   /** Filtr na konkrétní pobočku. */
   branchId?: string | null;
   timezone: string;
+  /** Minuty navíc za zvolené doplňky služby. */
+  extraMinutes?: number;
 }
 
 export interface AvailabilityForEmployee {
@@ -48,6 +52,8 @@ export interface CheckSlotInput {
   startsAt: Date;
   /** Při přesunu: vlastní rezervace se za konflikt nepočítá. */
   excludeBookingId?: string | null;
+  /** Minuty navíc za zvolené doplňky služby. */
+  extraMinutes?: number;
 }
 
 export type SlotCheckCode =
@@ -115,6 +121,7 @@ export class AvailabilityService {
         date: local.date,
         timezone,
         excludeBookingId: input.excludeBookingId ?? null,
+        extraMinutes: input.extraMinutes ?? 0,
       });
       if (day === 'TOO_FAR_AHEAD') return 'TOO_FAR_AHEAD';
       const emp = day?.employees.find((e) => e.id === input.employeeId);
@@ -190,29 +197,25 @@ export class AvailabilityService {
       });
     }
 
-    // 2. Najdi zaměstnance, kteří umí službu
-    let employeeIds: string[] = [];
-    if (input.employeeId) {
-      // Ověř, že daný zaměstnanec službu skutečně umí
-      const link = await tx
-        .select({ employeeId: schema.employeeServices.employeeId })
-        .from(schema.employeeServices)
-        .where(
-          and(
-            eq(schema.employeeServices.serviceId, input.serviceId),
-            eq(schema.employeeServices.employeeId, input.employeeId),
-          ),
-        )
-        .limit(1);
-      if (link.length === 0) return null;
-      employeeIds = [input.employeeId];
-    } else {
-      const rows = await tx
-        .select({ employeeId: schema.employeeServices.employeeId })
-        .from(schema.employeeServices)
-        .where(eq(schema.employeeServices.serviceId, input.serviceId));
-      employeeIds = rows.map((r) => r.employeeId);
-    }
+    // 2. Najdi zaměstnance, kteří umí službu (+ jejich vlastní délka služby)
+    const links = await tx
+      .select({
+        employeeId: schema.employeeServices.employeeId,
+        customDurationMinutes: schema.employeeServices.customDurationMinutes,
+      })
+      .from(schema.employeeServices)
+      .where(
+        input.employeeId
+          ? and(
+              eq(schema.employeeServices.serviceId, input.serviceId),
+              eq(schema.employeeServices.employeeId, input.employeeId),
+            )
+          : eq(schema.employeeServices.serviceId, input.serviceId),
+      );
+    // Ověř, že daný zaměstnanec službu skutečně umí
+    if (input.employeeId && links.length === 0) return null;
+    const employeeIds = links.map((r) => r.employeeId);
+    const customDuration = new Map(links.map((r) => [r.employeeId, r.customDurationMinutes]));
 
     if (employeeIds.length === 0) return null;
 
@@ -241,8 +244,8 @@ export class AvailabilityService {
     const dayDate = new Date(`${input.date}T00:00:00Z`);
     const dow = dayDate.getUTCDay() === 0 ? 7 : dayDate.getUTCDay(); // ISO: 1=Mon, 7=Sun
 
-    // 4. Working hours pro daný den
-    const workingHoursRows = await tx
+    // 4. Working hours pro daný den (+ platnost od/do, střídání týdnů, výjimky na den)
+    const weeklyRows = await tx
       .select()
       .from(schema.employeeWorkingHours)
       .where(
@@ -259,6 +262,30 @@ export class AvailabilityService {
             : undefined,
         ),
       );
+
+    const overrides = await tx
+      .select({
+        employeeId: schema.employeeScheduleOverrides.employeeId,
+        startTime: schema.employeeScheduleOverrides.startTime,
+        endTime: schema.employeeScheduleOverrides.endTime,
+      })
+      .from(schema.employeeScheduleOverrides)
+      .where(
+        and(
+          eq(schema.employeeScheduleOverrides.tenantId, input.tenantId),
+          eq(schema.employeeScheduleOverrides.date, input.date),
+          inArray(schema.employeeScheduleOverrides.employeeId, activeEmpIds),
+        ),
+      );
+    const workingHoursRows = applyScheduleRules(
+      weeklyRows.filter(
+        (wh) =>
+          (!wh.validFrom || wh.validFrom <= input.date) &&
+          (!wh.validUntil || wh.validUntil >= input.date),
+      ),
+      input.date,
+      overrides,
+    );
 
     // 5. Bookings pro daný den (per zaměstnanec)
     const dayStart = new Date(`${input.date}T00:00:00Z`);
@@ -340,19 +367,23 @@ export class AvailabilityService {
         name: emp.displayName ?? `${emp.firstName} ${emp.lastName}`,
         request: {
           date: input.date,
-          serviceDurationMinutes: service.durationMinutes,
+          serviceDurationMinutes:
+            (customDuration.get(emp.id) ?? service.durationMinutes) + (input.extraMinutes ?? 0),
           bufferBeforeMinutes: service.bufferBeforeMinutes,
           bufferAfterMinutes: service.bufferAfterMinutes,
-          workingHours: workingHoursRows
-            .filter((wh) => wh.employeeId === emp.id)
-            .map((wh) => ({
-              dayOfWeek: wh.dayOfWeek,
-              startTime: wh.startTime,
-              endTime: wh.endTime,
-              breakStartTime: wh.breakStartTime,
-              breakEndTime: wh.breakEndTime,
-              branchId: wh.branchId,
-            })),
+          workingHours: clampToServiceWindow(
+            workingHoursRows
+              .filter((wh) => wh.employeeId === emp.id)
+              .map((wh) => ({
+                dayOfWeek: wh.dayOfWeek,
+                startTime: wh.startTime,
+                endTime: wh.endTime,
+                breakStartTime: wh.breakStartTime,
+                breakEndTime: wh.breakEndTime,
+                branchId: wh.branchId,
+              })),
+            (service.metadata as { bookingWindow?: ServiceWindow } | null)?.bookingWindow,
+          ),
           existingBookings: bookingRows
             .filter((b) => b.employeeId === emp.id)
             .map((b): TimeRange => ({ startsAt: b.bufferStartsAt, endsAt: b.bufferEndsAt })),

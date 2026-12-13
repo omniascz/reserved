@@ -610,7 +610,7 @@ export class ClassSessionsService {
         let movedParticipants: Array<{
           id: string;
           customerName: string;
-          customerEmail: string;
+          customerEmail: string | null;
           referenceCode: string;
         }> = [];
         if (timeChanged && startsAt.getTime() !== session.startsAt.getTime()) {
@@ -645,7 +645,9 @@ export class ClassSessionsService {
         }> = [];
         if (movedParticipants.length > 0) {
           const byEmail = new Map(
-            movedParticipants.map((p) => [p.customerEmail.toLowerCase(), p] as const),
+            movedParticipants.flatMap((p) =>
+              p.customerEmail ? [[p.customerEmail.toLowerCase(), p] as const] : [],
+            ),
           );
           const overlapping = await tx
             .select({
@@ -665,6 +667,7 @@ export class ClassSessionsService {
               ),
             );
           for (const other of overlapping) {
+            if (!other.customerEmail) continue;
             const participant = byEmail.get(other.customerEmail.toLowerCase());
             if (!participant) continue;
             participantConflicts.push({
@@ -702,7 +705,7 @@ export class ClassSessionsService {
       movedParticipants: Array<{
         id: string;
         customerName: string;
-        customerEmail: string;
+        customerEmail: string | null;
         referenceCode: string;
       }>;
       oldStartsAt: Date;
@@ -736,6 +739,8 @@ export class ClassSessionsService {
       : 'Zaměstnanec';
 
     for (const participant of result.movedParticipants) {
+      // Lekce se rezervují s e-mailem; účastník bez něj (ruční zápis) zprávu nedostane.
+      if (!participant.customerEmail) continue;
       try {
         await this.email.enqueue({
           tenantId,

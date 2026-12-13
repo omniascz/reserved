@@ -7,6 +7,8 @@ import { z } from 'zod';
 export const LoginSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(128),
+  /** Kód z aplikace (jen u účtů se zapnutým 2FA). */
+  totpCode: z.string().max(10).optional(),
 });
 
 export type LoginDto = z.infer<typeof LoginSchema>;

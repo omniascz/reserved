@@ -264,7 +264,12 @@ export class DepositsService {
     input: { serviceId: string; customerId?: string },
   ) {
     assertCanManage(role);
-    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+    return this.quoteCore(ctxFor(tenantId, userId, role), input);
+  }
+
+  private quoteCore(ctx: TenantContext, input: { serviceId: string; customerId?: string }) {
+    const tenantId = ctx.tenantId!;
+    return this.dbService.withRlsContext(ctx, async (tx) => {
       const [service] = await tx
         .select({
           depositPercent: schema.services.depositPercent,
@@ -300,8 +305,8 @@ export class DepositsService {
         if (input.customerId) {
           const risk = await this.noShowRisk.computeForCustomer(
             tenantId,
-            userId,
-            role,
+            ctx.userId ?? '',
+            ctx.role,
             input.customerId,
           );
           riskLevel = risk.level;
@@ -400,7 +405,7 @@ export class DepositsService {
       currency: booking.currency,
       description: `Záloha — rezervace ${booking.referenceCode}`,
       customerId: booking.customerId ?? undefined,
-      customerEmail: booking.customerEmail,
+      customerEmail: booking.customerEmail ?? undefined,
       bookingId: booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,
@@ -412,6 +417,69 @@ export class DepositsService {
       paymentId: checkout.paymentId,
       checkoutUrl: checkout.checkoutUrl,
     };
+  }
+
+  // ─── Záloha u veřejné rezervace (widget) ─────────────────────────────
+
+  /**
+   * Po potvrzení rezervace z widgetu: když služba chce zálohu a salon má zapnutou
+   * online platební metodu, vytvoří platbu a vrátí odkaz na bránu. Záloha se
+   * počítá z ceny rezervace (vč. doplňků a ceny pracovníka). Chyba brány
+   * rezervaci nezruší — vrátí null a zákazník zaplatí na místě.
+   */
+  async depositForPublicBooking(
+    tenantId: string,
+    bookingId: string,
+    successUrl: string,
+  ): Promise<{ depositHellers: number; checkoutUrl: string } | null> {
+    const ctx = serviceContext(tenantId);
+    const booking = await this.dbService.withRlsContext(ctx, async (tx) => {
+      const [b] = await tx
+        .select({
+          id: schema.bookings.id,
+          serviceId: schema.bookings.serviceId,
+          customerId: schema.bookings.customerId,
+          customerEmail: schema.bookings.customerEmail,
+          referenceCode: schema.bookings.referenceCode,
+          currency: schema.bookings.currency,
+          priceHellers: schema.bookings.pricePaidHellers,
+        })
+        .from(schema.bookings)
+        .where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.tenantId, tenantId)))
+        .limit(1);
+      return b;
+    });
+    if (!booking) return null;
+    const quote = await this.quoteCore(ctx, {
+      serviceId: booking.serviceId,
+      customerId: booking.customerId ?? undefined,
+    });
+    if (!quote.requiresDeposit) return null;
+    const depositHellers = Math.round(((booking.priceHellers ?? 0) * quote.depositPercent) / 100);
+    if (depositHellers <= 0) return null;
+
+    const methodType = await this.payments.firstOnlineMethod(tenantId);
+    if (!methodType) return null;
+
+    try {
+      const checkout = await this.payments.createCheckoutSystem({
+        tenantId,
+        methodType,
+        amountHellers: depositHellers,
+        currency: booking.currency,
+        description: `Záloha — rezervace ${booking.referenceCode}`,
+        customerId: booking.customerId ?? undefined,
+        customerEmail: booking.customerEmail ?? undefined,
+        bookingId: booking.id,
+        successUrl,
+        cancelUrl: successUrl,
+      });
+      return { depositHellers, checkoutUrl: checkout.checkoutUrl };
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[deposit] checkout failed', bookingId, (err as Error).message);
+      return null;
+    }
   }
 
   // ─── Pay-per-slot: plná platba za rezervaci předem ───────────────────
@@ -495,7 +563,7 @@ export class DepositsService {
       currency: data.booking.currency,
       description: `Platba za rezervaci ${data.booking.referenceCode}`,
       customerId: data.booking.customerId ?? undefined,
-      customerEmail: data.booking.customerEmail,
+      customerEmail: data.booking.customerEmail ?? undefined,
       bookingId: data.booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,

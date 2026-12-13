@@ -20,7 +20,8 @@ export interface ReminderInput {
   bookingId: string;
   startsAt: Date;
   endsAt: Date;
-  customerEmail: string;
+  /** null = zákazník zadal jen telefon → připomínka jde SMS. */
+  customerEmail: string | null;
   customerName: string;
   customerPhone: string | null;
   serviceName: string;
@@ -75,8 +76,12 @@ export class BookingRemindersService {
     // Podle tohohle worker pozná, že rezervace byla mezitím přesunuta.
     const metadata = { bookingStartsAt: input.startsAt.toISOString() };
 
-    // Primární kanál podle settings
-    if (settings.primaryChannel === 'email' || !settings.smsEnabled || !input.customerPhone) {
+    // Primární kanál podle settings. Bez e-mailu je jediná cesta SMS — pošle se
+    // i když má provozovna SMS připomínky jinak vypnuté.
+    if (
+      input.customerEmail &&
+      (settings.primaryChannel === 'email' || !settings.smsEnabled || !input.customerPhone)
+    ) {
       await this.scheduler.scheduleEmail({
         tenantId: input.tenantId,
         templateCode: 'booking_reminder',
@@ -87,7 +92,7 @@ export class BookingRemindersService {
         metadata,
       });
     }
-    if (settings.smsEnabled && input.customerPhone) {
+    if (input.customerPhone && (settings.smsEnabled || !input.customerEmail)) {
       const smsBody =
         `Pripominka rezervace v ${input.tenantName}: ${input.serviceName} ${String(formatTermin(input.startsAt, timeZone))}. ` +
         `Kod: ${input.referenceCode}. Stornovat min ${extractBookingRules(tenantRows[0]?.settings).stornoLimitHours}h predem.`;
@@ -101,6 +106,41 @@ export class BookingRemindersService {
         metadata,
       });
     }
+    return true;
+  }
+
+  /**
+   * Zpráva zákazníkovi, který nezadal e-mail: SMS hned místo e-mailu
+   * (potvrzení, storno, přesun). Bez telefonu se nepošle nic.
+   */
+  async smsInsteadOfEmail(input: {
+    tenantId: string;
+    bookingId: string;
+    phone: string | null;
+    templateCode: string;
+    tenantName: string;
+    serviceName: string;
+    startsAt: Date;
+    timeZone?: string;
+    referenceCode: string;
+  }): Promise<boolean> {
+    if (!input.phone) return false;
+    const termin = String(formatTermin(input.startsAt, input.timeZone ?? 'Europe/Prague'));
+    const texts: Record<string, string> = {
+      booking_confirmed: `Rezervace potvrzena: ${input.tenantName}, ${input.serviceName} ${termin}. Kod: ${input.referenceCode}.`,
+      booking_cancelled: `Rezervace ${input.referenceCode} v ${input.tenantName} (${termin}) byla zrusena.`,
+      booking_rescheduled: `Rezervace ${input.referenceCode} v ${input.tenantName} presunuta na ${termin}.`,
+    };
+    const body = texts[input.templateCode];
+    if (!body) return false;
+    await this.scheduler.scheduleSms({
+      tenantId: input.tenantId,
+      templateCode: input.templateCode,
+      recipient: input.phone,
+      body,
+      scheduledAt: new Date(),
+      relatedBookingId: input.bookingId,
+    });
     return true;
   }
 

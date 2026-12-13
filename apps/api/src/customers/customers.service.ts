@@ -44,22 +44,44 @@ export class CustomersService {
     input: {
       firstName: string;
       lastName: string;
-      email: string;
+      /** null = jen telefon; zákazník se pak páruje podle telefonu. */
+      email: string | null | undefined;
       phone?: string | null;
+      /** Zákazník právě zaškrtl souhlas s nabídkami — uloží se i kdy a odkud. */
+      marketingOptIn?: boolean;
+      consentSource?: string;
     },
   ): Promise<{ id: string; isNew: boolean }> {
-    const existing = await tx
-      .select({ id: schema.customers.id })
-      .from(schema.customers)
-      .where(
-        and(
-          eq(schema.customers.tenantId, tenantId),
-          eq(schema.customers.email, input.email.toLowerCase()),
-        ),
-      )
-      .limit(1);
+    const consent = input.marketingOptIn
+      ? {
+          marketingOptIn: true,
+          metadata: sql`coalesce(${schema.customers.metadata}, '{}'::jsonb) || ${JSON.stringify({
+            marketingConsent: { at: new Date().toISOString(), source: input.consentSource ?? null },
+          })}::jsonb`,
+        }
+      : null;
+    const email = input.email ? input.email.toLowerCase() : null;
+    // Bez e-mailu a bez telefonu nejde zákazníka spárovat → vždy nový záznam.
+    const match = email
+      ? eq(schema.customers.email, email)
+      : input.phone
+        ? eq(schema.customers.phone, input.phone)
+        : null;
+    const existing = match
+      ? await tx
+          .select({ id: schema.customers.id })
+          .from(schema.customers)
+          .where(and(eq(schema.customers.tenantId, tenantId), match))
+          .limit(1)
+      : [];
 
     if (existing[0]) {
+      if (consent) {
+        await tx
+          .update(schema.customers)
+          .set({ ...consent, updatedAt: new Date() })
+          .where(eq(schema.customers.id, existing[0].id));
+      }
       return { id: existing[0].id, isNew: false };
     }
 
@@ -69,10 +91,13 @@ export class CustomersService {
         tenantId,
         firstName: input.firstName,
         lastName: input.lastName,
-        email: input.email.toLowerCase(),
+        email,
         phone: input.phone ?? null,
       })
       .returning({ id: schema.customers.id });
+    if (consent) {
+      await tx.update(schema.customers).set(consent).where(eq(schema.customers.id, created!.id));
+    }
 
     return { id: created!.id, isNew: true };
   }

@@ -6,6 +6,7 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -16,9 +17,11 @@ import {
   AdminCreateBookingSchema,
   CancelBookingSchema,
   RescheduleBookingSchema,
+  UpdateBookingDetailsSchema,
   type AdminCreateBookingDto,
   type CancelBookingDto,
   type RescheduleBookingDto,
+  type UpdateBookingDetailsDto,
 } from './dto/booking.dto.js';
 import { BookingsService } from './bookings.service.js';
 
@@ -81,6 +84,15 @@ export class BookingsController {
   ) {
     const data = await this.svc.reschedule(user.tenantId, user.sub, user.role, id, dto);
     return { data };
+  }
+
+  @Patch(':id/details')
+  async updateDetails(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(UpdateBookingDetailsSchema)) dto: UpdateBookingDetailsDto,
+  ) {
+    return { data: await this.svc.updateDetails(user.tenantId, user.sub, user.role, id, dto) };
   }
 
   @Post(':id/mark-no-show')

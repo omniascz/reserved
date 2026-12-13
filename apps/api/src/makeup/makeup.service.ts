@@ -70,13 +70,17 @@ export class MakeupService {
       id: string;
       customerId: string | null;
       customerName: string;
-      customerEmail: string;
+      customerEmail: string | null;
     }>,
   ): Promise<number> {
-    if (participants.length === 0) return 0;
+    // Náhrady se párují podle e-mailu — účastník bez e-mailu ji dostat nemůže.
+    const withEmail = participants.flatMap((p) =>
+      p.customerEmail ? [{ ...p, customerEmail: p.customerEmail }] : [],
+    );
+    if (withEmail.length === 0) return 0;
     const validUntil = new Date(Date.now() + 60 * 86400_000);
     await tx.insert(schema.makeupCredits).values(
-      participants.map((p) => ({
+      withEmail.map((p) => ({
         tenantId,
         customerId: p.customerId,
         customerName: p.customerName,
@@ -86,7 +90,7 @@ export class MakeupService {
         validUntil,
       })),
     );
-    return participants.length;
+    return withEmail.length;
   }
 
   /**
