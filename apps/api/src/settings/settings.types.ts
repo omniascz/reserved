@@ -40,6 +40,57 @@ export const BookingRulesSchema = z.object({
    * klientů (no-show level high); spolehliví platí bez zálohy. Diferenciátor.
    */
   dynamicDepositByRisk: z.boolean().default(false),
+  /** Last-minute sleva: rezervace začínající do X hodin od teď (online). null = vypnuto. */
+  lastMinute: z
+    .object({
+      hoursBefore: z.number().int().min(1).max(72),
+      percent: z.number().int().min(1).max(90),
+    })
+    .nullable()
+    .default(null),
+  /**
+   * Časové ceny online rezervací: příplatek (prémiové hodiny) nebo sleva
+   * (šťastné hodiny, bleskový výprodej s rozsahem dat). Viz promo-codes/pricing.ts.
+   */
+  timePriceRules: z
+    .array(
+      z
+        .object({
+          kind: z.enum(['surcharge', 'discount']),
+          name: z.string().trim().min(1).max(60),
+          days: z.array(z.number().int().min(1).max(7)).max(7).default([]),
+          from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+          to: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/),
+          percent: z.number().int().min(1).max(90),
+          serviceIds: z.array(z.string().uuid()).max(200).nullable().default(null),
+          dateFrom: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .default(null),
+          dateTo: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .default(null),
+        })
+        .refine((r) => r.from < r.to, { message: 'Čas „od“ musí být před „do“.' })
+        .refine((r) => !r.dateFrom || !r.dateTo || r.dateFrom <= r.dateTo, {
+          message: 'Datum „od“ musí být před „do“.',
+        }),
+    )
+    .max(20)
+    .default([]),
+  /** Online rezervace čekají na ruční schválení salonem (stav „pending“). */
+  requireApproval: z.boolean().default(false),
+  /** Early bird sleva: rezervace aspoň X dní dopředu (online). null = vypnuto. */
+  earlyBird: z
+    .object({
+      daysBefore: z.number().int().min(1).max(365),
+      percent: z.number().int().min(1).max(90),
+    })
+    .nullable()
+    .default(null),
 });
 
 export type BookingRules = z.infer<typeof BookingRulesSchema>;
@@ -68,6 +119,10 @@ export const NotificationSettingsSchema = z.object({
   primaryChannel: z.enum(['email', 'sms']).default('email'),
   /** Zda připomínat i přes SMS (pokud klient má telefon). */
   smsEnabled: z.boolean().default(false),
+  /** Narozeninové přání zákazníkům se souhlasem s nabídkami (worker birthdays). */
+  birthdayGreetings: z.boolean().default(false),
+  /** „Čas na další návštěvu": kolik dní po poslední návštěvě poslat pozvánku. 0 = vypnuto. */
+  rebookReminderDays: z.number().int().min(0).max(365).default(0),
 });
 
 export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
@@ -85,6 +140,33 @@ export function extractNotificationSettings(settings: unknown): NotificationSett
   return result.data;
 }
 
+// ─── Doladění oprávnění rolí (Booksy mezera 15) ───────────────────────
+// Výchozí hodnoty = dosavadní chování (nic se nezmění, dokud salon nepřepne).
+
+const PermissionSetSchema = z.object({
+  /** Vidí rezervace všech pracovníků (jinak jen své). */
+  seeAllCalendars: z.boolean().default(true),
+  /** Vidí e-mail a telefon klientů. */
+  seeClientContacts: z.boolean().default(true),
+  /** Smí zakládat, měnit a rušit rezervace. */
+  manageBookings: z.boolean().default(true),
+  /** Smí používat pokladnu (prodej, uzávěrka). Reporty a export smí stejně jen majitel/manažer. */
+  usePos: z.boolean().default(true),
+});
+export type PermissionSet = z.infer<typeof PermissionSetSchema>;
+
+export const RolePermissionsSchema = z.object({
+  employee: PermissionSetSchema.default({}),
+  receptionist: PermissionSetSchema.default({}),
+});
+export type RolePermissions = z.infer<typeof RolePermissionsSchema>;
+
+export function extractRolePermissions(settings: unknown): RolePermissions {
+  const raw = (settings as Record<string, unknown> | null)?.permissions ?? {};
+  const r = RolePermissionsSchema.safeParse(raw);
+  return r.success ? r.data : RolePermissionsSchema.parse({});
+}
+
 // ─── Loyalty settings (sprint 10.8) ────────────────────────────────────
 
 export const LoyaltySettingsSchema = z.object({
@@ -92,6 +174,18 @@ export const LoyaltySettingsSchema = z.object({
   enabled: z.boolean().default(false),
   /** Kolik bodů klient získá za dokončenou rezervaci. 0 = nic. */
   pointsPerCompletedBooking: z.number().int().min(0).max(100000).default(0),
+  /** Razítková karta: každá dokončená návštěva = razítko, plná karta = kód na odměnu. */
+  stampCard: z
+    .object({
+      enabled: z.boolean().default(false),
+      stampsRequired: z.number().int().min(2).max(50).default(10),
+      /** Sleva odměny v % (100 = služba zdarma). */
+      rewardPercent: z.number().int().min(1).max(100).default(100),
+      /** Za které služby se razítko dává (prázdné = všechny). */
+      serviceIds: z.array(z.string().uuid()).max(200).default([]),
+    })
+    .nullable()
+    .default(null),
 });
 export type LoyaltySettings = z.infer<typeof LoyaltySettingsSchema>;
 export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = LoyaltySettingsSchema.parse({});

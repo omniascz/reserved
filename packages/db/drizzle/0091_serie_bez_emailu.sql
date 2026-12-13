@@ -1,0 +1,1 @@
+ALTER TABLE "booking_series" ALTER COLUMN "customer_email" DROP NOT NULL;

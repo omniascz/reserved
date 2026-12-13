@@ -44,6 +44,41 @@ export const CreateServiceSchema = z.object({
   isOnline: z.boolean().default(false),
   /** Default URL (např. Zoom room) — kopíruje se do booking.onlineMeetingUrl. */
   defaultOnlineMeetingUrl: z.string().url().max(2000).optional().nullable(),
+  /** Zobrazení ceny: pevná, „od“ (konečná se určí na místě), zdarma. */
+  priceType: z.enum(['fixed', 'from', 'free']).optional(),
+  /** Kdy jde službu rezervovat (ISO dny 1–7, čas HH:MM). null = kdykoli v pracovní době. */
+  bookingWindow: z
+    .object({
+      days: z.array(z.number().int().min(1).max(7)).max(7),
+      from: z.string().regex(/^\d{2}:\d{2}$/),
+      to: z.string().regex(/^\d{2}:\d{2}$/),
+    })
+    .refine((w) => w.from < w.to, 'Čas „od“ musí být před „do“.')
+    .nullable()
+    .optional(),
+  /** Varianty (např. krátké / dlouhé vlasy): vlastní délka a cena; zákazník jednu vybere. */
+  variants: z
+    .array(
+      z.object({
+        id: z.string().uuid().optional(),
+        name: z.string().trim().min(1).max(100),
+        durationMinutes: z.number().int().min(5).max(720),
+        priceHellers: z.number().int().min(0).max(100_000_000),
+      }),
+    )
+    .max(10)
+    .nullable()
+    .optional(),
+  /** Výjezd ke klientovi: služba se dělá na adrese klienta, za cestu pevný poplatek. */
+  mobile: z
+    .object({
+      enabled: z.boolean(),
+      travelFeeHellers: z.number().int().min(0).max(10_000_000),
+      /** Kam salon jezdí (zobrazí se klientovi), např. „Praha 1–10“. */
+      areaNote: z.string().trim().max(200).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type CreateServiceDto = z.infer<typeof CreateServiceSchema>;
 

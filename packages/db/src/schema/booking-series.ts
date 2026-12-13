@@ -8,7 +8,13 @@ import { employees } from './employees.js';
 // Série = šablona; jednotlivé výskyty jsou normální bookings se series_id.
 // Kolizní výskyty se při generování přeskočí (skipped) a nahlásí.
 
-export const seriesFrequencies = ['weekly', 'biweekly', 'monthly'] as const;
+export const seriesFrequencies = [
+  'weekly',
+  'biweekly',
+  'triweekly',
+  'fourweekly',
+  'monthly',
+] as const;
 export type SeriesFrequency = (typeof seriesFrequencies)[number];
 
 export const bookingSeries = pgTable(
@@ -23,9 +29,9 @@ export const bookingSeries = pgTable(
       .references(() => services.id, { onDelete: 'restrict' }),
     employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
     customerName: varchar('customer_name', { length: 200 }).notNull(),
-    customerEmail: varchar('customer_email', { length: 255 }).notNull(),
+    customerEmail: varchar('customer_email', { length: 255 }),
     customerPhone: varchar('customer_phone', { length: 32 }),
-    /** weekly | biweekly | monthly. */
+    /** weekly | biweekly | triweekly | fourweekly | monthly. */
     frequency: varchar('frequency', { length: 16 }).notNull(),
     /** Čas prvního výskytu (UTC). */
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),

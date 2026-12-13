@@ -3,7 +3,7 @@
 
 import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import type { Database } from '../db/db.service.js';
@@ -60,6 +60,90 @@ export class LoyaltyService {
     });
   }
 
+  /** Razítková karta: kolik razítek klient má (od poslední odměny). */
+  async stampsInTx(tx: Database, tenantId: string, customerId: string) {
+    const rows = await tx
+      .select({ settings: schema.tenants.settings })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    const card = extractLoyaltySettings(rows[0]?.settings).stampCard;
+    if (!card?.enabled) return null;
+    const [visits] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.bookings)
+      .where(
+        and(
+          eq(schema.bookings.tenantId, tenantId),
+          eq(schema.bookings.customerId, customerId),
+          eq(schema.bookings.status, 'completed'),
+          card.serviceIds.length ? inArray(schema.bookings.serviceId, card.serviceIds) : undefined,
+        ),
+      );
+    const [rewards] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.loyaltyTransactions)
+      .where(
+        and(
+          eq(schema.loyaltyTransactions.tenantId, tenantId),
+          eq(schema.loyaltyTransactions.customerId, customerId),
+          eq(schema.loyaltyTransactions.type, 'stamp_reward'),
+        ),
+      );
+    const used = (rewards?.n ?? 0) * card.stampsRequired;
+    return {
+      card,
+      stamps: Math.max(0, (visits?.n ?? 0) - used),
+      required: card.stampsRequired,
+      rewardsIssued: rewards?.n ?? 0,
+    };
+  }
+
+  /** Po dokončení návštěvy: plná karta → jednorázový slevový kód (platí 6 měsíců).
+   *  Idempotentní na rezervaci. Vrací kód, který se má klientovi poslat. */
+  async stampForBooking(
+    tx: Database,
+    tenantId: string,
+    customerId: string,
+    bookingId: string,
+  ): Promise<{ code: string; percent: number; required: number } | null> {
+    const state = await this.stampsInTx(tx, tenantId, customerId);
+    if (!state || state.stamps < state.required) return null;
+    const dup = await tx
+      .select({ id: schema.loyaltyTransactions.id })
+      .from(schema.loyaltyTransactions)
+      .where(
+        and(
+          eq(schema.loyaltyTransactions.bookingId, bookingId),
+          eq(schema.loyaltyTransactions.type, 'stamp_reward'),
+        ),
+      )
+      .limit(1);
+    if (dup.length > 0) return null;
+    const code = `RAZITKO-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const until = new Date();
+    until.setMonth(until.getMonth() + 6);
+    await tx.insert(schema.promoCodes).values({
+      tenantId,
+      code,
+      discountPercent: state.card.rewardPercent,
+      validUntil: until.toISOString().slice(0, 10),
+      maxUses: 1,
+      serviceIds: state.card.serviceIds,
+    });
+    // points 0: razítka se nesčítají do bodového zůstatku.
+    await tx.insert(schema.loyaltyTransactions).values({
+      tenantId,
+      customerId,
+      points: 0,
+      type: 'stamp_reward',
+      bookingId,
+      note: `Plná razítková karta — kód ${code}`,
+      createdBy: 'system',
+    });
+    return { code, percent: state.card.rewardPercent, required: state.required };
+  }
+
   private async balanceInTx(tx: Database, tenantId: string, customerId: string): Promise<number> {
     const [row] = await tx
       .select({ total: sql<number>`COALESCE(SUM(${schema.loyaltyTransactions.points}), 0)::int` })
@@ -87,7 +171,18 @@ export class LoyaltyService {
         )
         .orderBy(desc(schema.loyaltyTransactions.createdAt))
         .limit(200);
-      return { balance, transactions };
+      const stamps = await this.stampsInTx(tx, tenantId, customerId);
+      return {
+        balance,
+        transactions,
+        stampCard: stamps
+          ? {
+              stamps: stamps.stamps,
+              required: stamps.required,
+              rewardsIssued: stamps.rewardsIssued,
+            }
+          : null,
+      };
     });
   }
 

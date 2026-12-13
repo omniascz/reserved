@@ -4,6 +4,7 @@
 // Použití: reminder 24h před rezervací, reaktivační kampaně po N dnech bez
 // aktivity, narozeninový email v den narozenin atd.
 
+import { loadTemplateOverride } from './template-override.js';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { schema } from '@reserved/db';
 import { serviceContext } from '@reserved/rls-multitenancy';
@@ -18,6 +19,8 @@ export interface ScheduleEmailInput {
   /** Kdy poslat (UTC). Pokud je v minulosti, worker pošle hned. */
   scheduledAt: Date;
   relatedBookingId?: string | null;
+  /** Volná metadata (např. `bookingStartsAt`, podle kterého worker pozná přesun). */
+  metadata?: Record<string, unknown>;
 }
 
 export interface ScheduleSmsInput {
@@ -28,6 +31,7 @@ export interface ScheduleSmsInput {
   body: string;
   scheduledAt: Date;
   relatedBookingId?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -37,7 +41,11 @@ export class NotificationsScheduler {
   constructor(@Inject(DbService) private readonly dbService: DbService) {}
 
   async scheduleEmail(input: ScheduleEmailInput): Promise<{ id: string }> {
-    const { subject, body } = renderEmail(input.templateCode, input.vars);
+    const { subject, body } = renderEmail(
+      input.templateCode,
+      input.vars,
+      await loadTemplateOverride(this.dbService, input.tenantId, input.templateCode),
+    );
 
     const inserted = await this.dbService.withRlsContext(
       serviceContext(input.tenantId),
@@ -54,6 +62,7 @@ export class NotificationsScheduler {
             relatedBookingId: input.relatedBookingId ?? null,
             scheduledAt: input.scheduledAt,
             status: 'pending',
+            metadata: input.metadata ?? {},
           })
           .returning({ id: schema.notifications.id });
         return row!;
@@ -81,6 +90,7 @@ export class NotificationsScheduler {
             relatedBookingId: input.relatedBookingId ?? null,
             scheduledAt: input.scheduledAt,
             status: 'pending',
+            metadata: input.metadata ?? {},
           })
           .returning({ id: schema.notifications.id });
         return row!;

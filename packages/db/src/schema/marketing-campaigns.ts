@@ -18,7 +18,8 @@ import { tenants } from './tenants.js';
 export const campaignChannels = ['email', 'sms', 'whatsapp'] as const;
 export type CampaignChannel = (typeof campaignChannels)[number];
 
-export const campaignStatuses = ['draft', 'sent'] as const;
+// scheduled = zprávy čekají ve frontě na čas odeslání (sentAt = plánovaný čas).
+export const campaignStatuses = ['draft', 'scheduled', 'sent'] as const;
 export type CampaignStatus = (typeof campaignStatuses)[number];
 
 export const marketingCampaigns = pgTable(

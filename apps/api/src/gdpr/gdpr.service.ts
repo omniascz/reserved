@@ -38,6 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService, type Database } from '../db/db.service.js';
+import { SavedCardsService } from '../payments/saved-cards.service.js';
 import type { EraseRequestDto } from './dto/gdpr.dto.js';
 
 /** Export i výmaz smí jen vlastník a manažer — ne recepční ani řadový zaměstnanec. */
@@ -92,7 +93,9 @@ const TABULKY_PODLE_ID = [
   'referral_codes',
   'reviews',
   'intake_submissions',
+  'client_photos',
   'payments',
+  'customer_payment_methods',
   'customer_credit_packs',
   'customer_bundle_packs',
   'customer_time_packs',
@@ -105,7 +108,10 @@ const TABULKY_PODLE_ID = [
 
 @Injectable()
 export class GdprService {
-  constructor(@Inject(DbService) private readonly dbService: DbService) {}
+  constructor(
+    @Inject(DbService) private readonly dbService: DbService,
+    @Inject(SavedCardsService) private readonly savedCards: SavedCardsService,
+  ) {}
 
   // ─────────────────────────────────────────────────────────────────────────
   // EXPORT
@@ -129,6 +135,13 @@ export class GdprService {
         );
         data[tabulka] = radky(res);
       }
+      // Fotky klienta: binární data jako čitelný data: URL místo pole bajtů.
+      data['client_photos'] = (data['client_photos'] as Array<Record<string, unknown>>).map(
+        (r) => ({
+          ...r,
+          data: `data:${String(r.content_type)};base64,${Buffer.from(r.data as Uint8Array).toString('base64')}`,
+        }),
+      );
 
       // 2) Tabulky, kde zákazník figuruje JEN e-mailem (nemají customer_id).
       //    Bez nich by byl export tiše neúplný.
@@ -384,6 +397,10 @@ export class GdprService {
   ) {
     assertCanManage(role);
 
+    // Uložené karty: smazat i ve Stripe (drží jméno a e-mail zákazníka). Mimo
+    // transakci — volání brány v ní nemá co dělat; řádky smaže výmaz níž.
+    await this.savedCards.removeAllForCustomer(tenantId, customerId);
+
     return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
       const zakaznik = await this.nactiZakaznika(tx, tenantId, customerId);
       const puvodniEmail = String(zakaznik.email ?? '').toLowerCase();
@@ -408,6 +425,8 @@ export class GdprService {
         'customer_notes',
         'customer_sessions',
         'intake_submissions',
+        'client_photos',
+        'customer_payment_methods',
       ] as const) {
         const res = await tx.execute(
           sql`DELETE FROM ${sql.identifier(tabulka)}

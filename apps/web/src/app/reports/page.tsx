@@ -3,6 +3,8 @@
 // Reporty: vytíženost lekcí + MRR. Dříve byly tyto reporty jen na backendu
 // bez obrazovky — tahle stránka je zpřístupňuje adminovi.
 
+import { FinanceReport } from './FinanceReport';
+import { StaffPerformance } from './StaffPerformance';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
@@ -44,6 +46,7 @@ export default function ReportsPage() {
   const [mrr, setMrr] = useState<MrrReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -52,6 +55,7 @@ export default function ReportsPage() {
       const days = PRESETS.find((p) => p.value === preset)?.days ?? 30;
       const from = new Date(Date.now() - days * 86400_000).toISOString();
       const to = new Date().toISOString();
+      setRange({ from, to });
       const [u, m] = await Promise.all([getClassUtilization({ from, to }), getMrr()]);
       setUtil(u);
       setMrr(m);
@@ -135,6 +139,8 @@ export default function ReportsPage() {
             </div>
           </section>
         )}
+        {range && <FinanceReport from={range.from} to={range.to} />}
+        {range && <StaffPerformance from={range.from} to={range.to} />}
       </main>
     </div>
   );

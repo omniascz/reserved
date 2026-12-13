@@ -147,7 +147,7 @@ export default function MakeupCreditsPage() {
         </div>
 
         {form && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
               <h3 className="text-lg font-bold mb-4">Vydat náhradu</h3>
               <div className="grid grid-cols-1 gap-3">

@@ -19,6 +19,7 @@ import { CustomDomainsModule } from './custom-domains/custom-domains.module.js';
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module.js';
 import { GdprModule } from './gdpr/gdpr.module.js';
 import { GoogleCalendarModule } from './google-calendar/google-calendar.module.js';
+import { CalendarsModule } from './calendars/calendars.module.js';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
 import { TimePacksModule } from './time-packs/time-packs.module.js';
 import { CustomersModule } from './customers/customers.module.js';
@@ -36,6 +37,9 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { PlatformBillingModule } from './platform-billing/platform-billing.module.js';
 import { PlatformModule } from './platform/platform.module.js';
 import { PortalModule } from './portal/portal.module.js';
+import { BookingWaitlistModule } from './booking-waitlist/booking-waitlist.module.js';
+import { ContactMessagesModule } from './contact-messages/contact-messages.module.js';
+import { PromoCodesModule } from './promo-codes/promo-codes.module.js';
 import { PublicModule } from './public/public.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { ResourcesModule } from './resources/resources.module.js';
@@ -56,6 +60,8 @@ import { DispatchModule } from './dispatch/dispatch.module.js';
 import { PassesModule } from './passes/passes.module.js';
 import { PayrollModule } from './payroll/payroll.module.js';
 import { PosModule } from './pos/pos.module.js';
+import { InventoryModule } from './inventory/inventory.module.js';
+import { SharedLocationsModule } from './shared-locations/shared-locations.module.js';
 import { SeriesModule } from './series/series.module.js';
 import { ServicesModule } from './services/services.module.js';
 import { StaysModule } from './stays/stays.module.js';
@@ -126,6 +132,7 @@ import { TenantMiddleware } from './tenant/tenant.middleware.js';
     CustomDomainsModule,
     SubscriptionsModule,
     GoogleCalendarModule,
+    CalendarsModule,
     PaymentsModule,
     BlocksModule,
     HolidaysModule,
@@ -137,6 +144,9 @@ import { TenantMiddleware } from './tenant/tenant.middleware.js';
     PlatformBillingModule,
     PortalModule,
     PublicModule,
+    BookingWaitlistModule,
+    ContactMessagesModule,
+    PromoCodesModule,
     ReportsModule,
     ResourcesModule,
     ReviewsModule,
@@ -153,6 +163,8 @@ import { TenantMiddleware } from './tenant/tenant.middleware.js';
     PayrollModule,
     ContentModule,
     PosModule,
+    InventoryModule,
+    SharedLocationsModule,
     StaysModule,
     TableReservationsModule,
     ServicePeriodsModule,
@@ -195,9 +207,13 @@ export class AppModule implements NestModule {
         { path: 'auth/verify-email', method: RequestMethod.GET },
         { path: 'auth/verify-email/status', method: RequestMethod.GET },
         { path: 'auth/verify-email/resend', method: RequestMethod.POST },
+        // Nastavení hesla z odkazu (pozvánka / obnova): tenant se dohledá podle tokenu.
+        { path: 'auth/password-set', method: RequestMethod.POST },
         { path: 'admin/(.*)', method: RequestMethod.ALL },
         { path: 'platform/(.*)', method: RequestMethod.ALL },
         { path: 'public/(.*)', method: RequestMethod.ALL },
+        // Veřejná stránka sdílené provozovny – víc salonů, tenant se neurčuje.
+        { path: 'public-location/(.*)', method: RequestMethod.ALL },
         // External API klíče nesou tenantId v key recordu, takže middleware
         // pro tenant resolution z URL/hostu zde nepoužíváme.
         { path: 'external/(.*)', method: RequestMethod.ALL },
@@ -207,6 +223,9 @@ export class AppModule implements NestModule {
         { path: 'portal/auth/refresh', method: RequestMethod.POST },
         { path: 'portal/auth/logout', method: RequestMethod.POST },
         { path: 'payments/webhooks/(.*)', method: RequestMethod.ALL },
+        // Push notifikace kalendářů (Google, Microsoft) — tenanta nenesou,
+        // připojení se dohledá podle kanálu / subscription a ověří tokenem.
+        { path: 'integrations/(.*)', method: RequestMethod.ALL },
       )
       .forRoutes('*');
   }

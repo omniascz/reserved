@@ -58,6 +58,21 @@ export class IntakeController {
     await this.svc.deleteForm(user.tenantId, user.sub, user.role, id);
   }
 
+  /** GET /admin/intake-forms/booking/:bookingId/submissions — formuláře k rezervaci. */
+  @Get('booking/:bookingId/submissions')
+  async forBooking(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    const data = await this.svc.submissionsForBooking(
+      user.tenantId,
+      user.sub,
+      user.role,
+      bookingId,
+    );
+    return { data };
+  }
+
   @Get(':id/submissions')
   async submissions(
     @CurrentUser() user: AccessTokenPayload,

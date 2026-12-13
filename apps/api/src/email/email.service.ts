@@ -1,7 +1,8 @@
 // EmailService — perzistuje zprávu do `notifications` tabulky + posílá přes
-// nodemailer (Mailhog v dev, real SMTP v prod). Selhání skončí ve frontě jako
-// 'failed' s `last_error`.
+// nodemailer (Mailhog v dev, real SMTP v prod). Když okamžité odeslání selže,
+// zpráva zůstane 'pending' s `last_error` a pošle ji worker (s opakováním).
 
+import { loadTemplateOverride } from './template-override.js';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { schema } from '@reserved/db';
@@ -10,6 +11,9 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import { DbService } from '../db/db.service.js';
 import { EmailConfig } from './email.config.js';
 import { renderEmail, type EmailVars } from './templates.js';
+
+/** Za jak dlouho worker zkusí znovu e-mail, který se nepodařilo poslat hned. */
+const RETRY_AFTER_MS = 30_000;
 
 export interface EnqueueEmailInput {
   tenantId: string;
@@ -39,15 +43,23 @@ export class EmailService implements OnModuleInit {
         : undefined,
       // Mailhog nevyžaduje TLS
       ignoreTLS: this.config.host === 'localhost',
+      // Nečekat na nedostupný server výchozích 30 s — požadavek (např. rezervace) by visel.
+      connectionTimeout: 5_000,
+      greetingTimeout: 5_000,
+      socketTimeout: 10_000,
     });
   }
 
   /**
    * Uloží zprávu do fronty (notifications tabulka) a okamžitě se pokusí poslat.
-   * Pokud selže, zůstane v tabulce s status='failed' a může se retryovat.
+   * Pokud selže, zůstane 'pending' s plánem za 30 s — dopošle ji notifications worker.
    */
   async enqueue(input: EnqueueEmailInput): Promise<{ id: string; status: string }> {
-    const { subject, body } = renderEmail(input.templateCode, input.vars);
+    const { subject, body } = renderEmail(
+      input.templateCode,
+      input.vars,
+      await loadTemplateOverride(this.dbService, input.tenantId, input.templateCode),
+    );
 
     // 1. Insert do fronty
     const inserted = await this.dbService.withRlsContext(
@@ -100,14 +112,14 @@ export class EmailService implements OnModuleInit {
         await tx
           .update(schema.notifications)
           .set({
-            status: 'failed',
             attempts: 1,
-            lastError: message,
+            lastError: message.slice(0, 1000),
+            scheduledAt: new Date(Date.now() + RETRY_AFTER_MS),
           })
           .where(eq(schema.notifications.id, inserted.id));
       });
 
-      return { id: inserted.id, status: 'failed' };
+      return { id: inserted.id, status: 'pending' };
     }
   }
 }

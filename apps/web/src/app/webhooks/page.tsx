@@ -25,6 +25,7 @@ const EVENT_LABELS: Record<WebhookEventType, string> = {
   'booking.created': 'Nová rezervace',
   'booking.confirmed': 'Potvrzená rezervace',
   'booking.cancelled': 'Zrušená rezervace',
+  'booking.rescheduled': 'Přesunutá rezervace',
   'booking.completed': 'Dokončená rezervace',
   'booking.no_show': 'Klient nedorazil',
   'customer.created': 'Nový zákazník',
@@ -223,7 +224,7 @@ export default function WebhooksPage() {
 
         {/* Modal: Edit / Create */}
         {editing && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <h3 className="text-lg font-bold mb-4">
                 {editing.id ? 'Upravit webhook' : 'Nový webhook'}
@@ -300,7 +301,7 @@ export default function WebhooksPage() {
 
         {/* Modal: secret po vytvoreni */}
         {createdSecret && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6">
               <h3 className="text-lg font-bold mb-2">Webhook vytvořen</h3>
               <p className="text-sm text-slate-700 mb-2">
@@ -339,7 +340,7 @@ export default function WebhooksPage() {
 
         {/* Modal: deliveries */}
         {deliveries && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <div className="flex justify-between items-start mb-4">
                 <h3 className="text-lg font-bold">Posledních 50 doručení</h3>
@@ -479,17 +480,26 @@ X-Reserved-Signature: sha256=<hmac-hex>
 X-Reserved-Event-Type: booking.created
 X-Reserved-Webhook-Id: <uuid>
 X-Reserved-Delivery-Id: <uuid>
+X-Reserved-Attempt: 1
+X-Reserved-Webhook-Version: 1
 
 {
   "eventType": "booking.created",
   "tenantId": "<uuid>",
   "payload": { /* event-specific data */ },
-  "timestamp": "2026-05-14T10:00:00Z"
+  "timestamp": "2026-05-14T10:00:00Z",
+  "version": "1"
 }`}
           </pre>
           <p className="text-slate-600 mt-2">
             <strong>Verifikace podpisu:</strong> spočti HMAC-SHA256(secret, raw_body) a porovnej s
             hodnotou v <code>X-Reserved-Signature</code> (formát <code>sha256=&lt;hex&gt;</code>).
+          </p>
+          <p className="text-slate-600 mt-2">
+            <strong>Opakování:</strong> když endpoint neodpoví 2xx (nebo vrátí 429 / 5xx), zkusíme
+            to znovu za 1 min, 5 min, 30 min, 2 h a 6 h. Stejná událost má při každém pokusu stejné{' '}
+            <code>X-Reserved-Delivery-Id</code> i <code>timestamp</code> — podle nich duplicity
+            poznáš. Chyba 4xx (kromě 429) se neopakuje.
           </p>
         </section>
       </main>

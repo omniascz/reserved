@@ -155,6 +155,8 @@ export const employeeWorkingHours = pgTable(
     /** Platnost od kdy (umožňuje plánovat budoucí změny). */
     validFrom: date('valid_from'),
     validUntil: date('valid_until'),
+    /** Střídání směn: 'all' = každý týden, 'odd'/'even' = jen liché/sudé ISO týdny. */
+    weekParity: varchar('week_parity', { length: 4 }).notNull().default('all'),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -212,3 +214,30 @@ export const employeeScheduleExceptions = pgTable(
 
 export type EmployeeScheduleException = typeof employeeScheduleExceptions.$inferSelect;
 export type NewEmployeeScheduleException = typeof employeeScheduleExceptions.$inferInsert;
+
+// ─── Výjimky v rozpisu (jiná směna / volno na konkrétní den) ─────────────
+
+export const employeeScheduleOverrides = pgTable(
+  'employee_schedule_overrides',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'cascade' }),
+    date: date('date').notNull(),
+    /** Obě null = celý den volno; jinak směna jen v tomto čase (nahradí týdenní rozpis). */
+    startTime: time('start_time'),
+    endTime: time('end_time'),
+    note: varchar('note', { length: 200 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    employeeDateUniq: uniqueIndex('employee_schedule_overrides_emp_date_uniq').on(
+      table.employeeId,
+      table.date,
+    ),
+  }),
+);

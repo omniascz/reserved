@@ -19,6 +19,7 @@ import { schema } from '@reserved/db';
 import { serviceContext } from '@reserved/rls-multitenancy';
 import { randomUUID } from 'node:crypto';
 import { DbService } from '../db/db.service.js';
+import { verifyTotp } from './totp.js';
 import { JwtService } from './jwt.service.js';
 import { AccountLockoutService, type KontextPokusu } from './account-lockout.service.js';
 import { EmailVerificationService } from './email-verification.service.js';
@@ -200,7 +201,7 @@ export class AuthService {
     // 2) Ověření samotné. POZOR: zápis neúspěchu se dělá AŽ ZA transakcí —
     //    uvnitř by ho výjimka odrolovala zpět a evidence by tiše nevznikla.
     let neuspech: {
-      duvod: 'unknown_user' | 'inactive_user' | 'bad_password';
+      duvod: 'unknown_user' | 'inactive_user' | 'bad_password' | 'bad_totp';
       user: null | {
         id: string;
         firstName: string;
@@ -245,6 +246,25 @@ export class AuthService {
           });
         }
 
+        // 2FA: po správném heslu ještě kód z aplikace. Chybějící kód není
+        // neúspěch (klient jen ukáže pole); špatný kód se počítá do zámku účtu.
+        if (user.twoFactorEnabled && user.twoFactorSecret) {
+          if (!dto.totpCode) {
+            throw new UnauthorizedException({
+              error: { code: 'TOTP_REQUIRED', message: 'Zadejte kód z ověřovací aplikace.' },
+            });
+          }
+          if (!verifyTotp(user.twoFactorSecret, dto.totpCode)) {
+            neuspech = {
+              duvod: 'bad_totp',
+              user: { id: user.id, firstName: user.firstName, lastName: user.lastName },
+            };
+            throw new UnauthorizedException({
+              error: { code: 'INVALID_TOTP', message: 'Špatný ověřovací kód.' },
+            });
+          }
+        }
+
         // Update last_login_at
         await tx
           .update(schema.users)
@@ -280,7 +300,7 @@ export class AuthService {
       // a evidence by tiše nevznikla — počítadlo by se nikdy nenaplnilo.
       if (neuspech) {
         const n = neuspech as {
-          duvod: 'unknown_user' | 'inactive_user' | 'bad_password';
+          duvod: 'unknown_user' | 'inactive_user' | 'bad_password' | 'bad_totp';
           user: { id: string; firstName: string; lastName: string } | null;
         };
         await this.lockout.zaznamenejNeuspech(tenantId, dto.email, n.duvod, ctx, n.user);

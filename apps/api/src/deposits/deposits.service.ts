@@ -7,6 +7,7 @@
 // P3: dynamicDepositByRisk → zálohu vyžaduj JEN u rizikových (no-show high).
 // collectDeposit vytvoří checkout (přes existující PaymentsService) na zálohu.
 
+import { isTrustedCustomer } from '../customers/trusted.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -16,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { createHmac, randomBytes } from 'node:crypto';
 import Stripe from 'stripe';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, serviceContext, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
@@ -264,7 +265,12 @@ export class DepositsService {
     input: { serviceId: string; customerId?: string },
   ) {
     assertCanManage(role);
-    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+    return this.quoteCore(ctxFor(tenantId, userId, role), input);
+  }
+
+  private quoteCore(ctx: TenantContext, input: { serviceId: string; customerId?: string }) {
+    const tenantId = ctx.tenantId!;
+    return this.dbService.withRlsContext(ctx, async (tx) => {
       const [service] = await tx
         .select({
           depositPercent: schema.services.depositPercent,
@@ -287,6 +293,8 @@ export class DepositsService {
         currency: service.currency,
       };
       if (base <= 0) return none;
+      // Důvěryhodný klient (i člen jeho rodiny) zálohu neplatí.
+      if (await isTrustedCustomer(tx, input.customerId)) return { ...none, trusted: true };
 
       const [t] = await tx
         .select({ settings: schema.tenants.settings })
@@ -300,8 +308,8 @@ export class DepositsService {
         if (input.customerId) {
           const risk = await this.noShowRisk.computeForCustomer(
             tenantId,
-            userId,
-            role,
+            ctx.userId ?? '',
+            ctx.role,
             input.customerId,
           );
           riskLevel = risk.level;
@@ -400,7 +408,7 @@ export class DepositsService {
       currency: booking.currency,
       description: `Záloha — rezervace ${booking.referenceCode}`,
       customerId: booking.customerId ?? undefined,
-      customerEmail: booking.customerEmail,
+      customerEmail: booking.customerEmail ?? undefined,
       bookingId: booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,
@@ -412,6 +420,69 @@ export class DepositsService {
       paymentId: checkout.paymentId,
       checkoutUrl: checkout.checkoutUrl,
     };
+  }
+
+  // ─── Záloha u veřejné rezervace (widget) ─────────────────────────────
+
+  /**
+   * Po potvrzení rezervace z widgetu: když služba chce zálohu a salon má zapnutou
+   * online platební metodu, vytvoří platbu a vrátí odkaz na bránu. Záloha se
+   * počítá z ceny rezervace (vč. doplňků a ceny pracovníka). Chyba brány
+   * rezervaci nezruší — vrátí null a zákazník zaplatí na místě.
+   */
+  async depositForPublicBooking(
+    tenantId: string,
+    bookingId: string,
+    successUrl: string,
+  ): Promise<{ depositHellers: number; checkoutUrl: string } | null> {
+    const ctx = serviceContext(tenantId);
+    const booking = await this.dbService.withRlsContext(ctx, async (tx) => {
+      const [b] = await tx
+        .select({
+          id: schema.bookings.id,
+          serviceId: schema.bookings.serviceId,
+          customerId: schema.bookings.customerId,
+          customerEmail: schema.bookings.customerEmail,
+          referenceCode: schema.bookings.referenceCode,
+          currency: schema.bookings.currency,
+          priceHellers: schema.bookings.pricePaidHellers,
+        })
+        .from(schema.bookings)
+        .where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.tenantId, tenantId)))
+        .limit(1);
+      return b;
+    });
+    if (!booking) return null;
+    const quote = await this.quoteCore(ctx, {
+      serviceId: booking.serviceId,
+      customerId: booking.customerId ?? undefined,
+    });
+    if (!quote.requiresDeposit) return null;
+    const depositHellers = Math.round(((booking.priceHellers ?? 0) * quote.depositPercent) / 100);
+    if (depositHellers <= 0) return null;
+
+    const methodType = await this.payments.firstOnlineMethod(tenantId);
+    if (!methodType) return null;
+
+    try {
+      const checkout = await this.payments.createCheckoutSystem({
+        tenantId,
+        methodType,
+        amountHellers: depositHellers,
+        currency: booking.currency,
+        description: `Záloha — rezervace ${booking.referenceCode}`,
+        customerId: booking.customerId ?? undefined,
+        customerEmail: booking.customerEmail ?? undefined,
+        bookingId: booking.id,
+        successUrl,
+        cancelUrl: successUrl,
+      });
+      return { depositHellers, checkoutUrl: checkout.checkoutUrl };
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[deposit] checkout failed', bookingId, (err as Error).message);
+      return null;
+    }
   }
 
   // ─── Pay-per-slot: plná platba za rezervaci předem ───────────────────
@@ -495,7 +566,7 @@ export class DepositsService {
       currency: data.booking.currency,
       description: `Platba za rezervaci ${data.booking.referenceCode}`,
       customerId: data.booking.customerId ?? undefined,
-      customerEmail: data.booking.customerEmail,
+      customerEmail: data.booking.customerEmail ?? undefined,
       bookingId: data.booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,
@@ -505,6 +576,123 @@ export class DepositsService {
       amountHellers: data.priceHellers,
       paymentId: checkout.paymentId,
       checkoutUrl: checkout.checkoutUrl,
+    };
+  }
+
+  /**
+   * Odkaz k zaplacení z pokladny / kalendáře: zbývající částka rezervace (cena po
+   * úpravách minus už zaplacené) → platební odkaz, poslaný klientovi e-mailem a/nebo SMS.
+   */
+  async sendPayLink(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    input: { bookingId: string; methodType?: ProviderType; channels: Array<'email' | 'sms'> },
+  ) {
+    assertCanManage(role);
+    const data = await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [b] = await tx
+        .select({
+          id: schema.bookings.id,
+          customerId: schema.bookings.customerId,
+          customerName: schema.bookings.customerName,
+          customerEmail: schema.bookings.customerEmail,
+          customerPhone: schema.bookings.customerPhone,
+          referenceCode: schema.bookings.referenceCode,
+          currency: schema.bookings.currency,
+          priceHellers: schema.bookings.pricePaidHellers,
+          tenantName: schema.tenants.name,
+        })
+        .from(schema.bookings)
+        .innerJoin(schema.tenants, eq(schema.tenants.id, schema.bookings.tenantId))
+        .where(and(eq(schema.bookings.id, input.bookingId), eq(schema.bookings.tenantId, tenantId)))
+        .limit(1);
+      if (!b) return null;
+      const [p] = await tx
+        .select({ paid: sql<number>`coalesce(sum(${schema.payments.amountHellers}), 0)::int` })
+        .from(schema.payments)
+        .where(
+          and(
+            eq(schema.payments.tenantId, tenantId),
+            eq(schema.payments.bookingId, b.id),
+            eq(schema.payments.status, 'succeeded'),
+          ),
+        );
+      return { booking: b, dueHellers: b.priceHellers - (p?.paid ?? 0) };
+    });
+    if (!data) {
+      throw new NotFoundException({
+        error: { code: 'BOOKING_NOT_FOUND', message: 'Rezervace nenalezena.' },
+      });
+    }
+    if (data.dueHellers <= 0) {
+      throw new BadRequestException({
+        error: { code: 'NOTHING_DUE', message: 'Rezervace je už zaplacená.' },
+      });
+    }
+    const b = data.booking;
+    const targets = input.channels.filter((c) =>
+      c === 'email' ? !!b.customerEmail : !!b.customerPhone,
+    );
+    if (targets.length === 0) {
+      throw new BadRequestException({
+        error: {
+          code: 'NO_CONTACT',
+          message: 'Klient nemá e-mail ani telefon pro zvolený způsob.',
+        },
+      });
+    }
+    const methodType = input.methodType ?? (await this.payments.firstOnlineMethod(tenantId));
+    if (!methodType) {
+      throw new BadRequestException({
+        error: {
+          code: 'PAYMENTS_NOT_CONNECTED',
+          message: 'Pro platbu nejdřív propojte platební účet.',
+        },
+      });
+    }
+    const base = process.env.APP_URL ?? 'http://localhost:4002';
+    const checkout = await this.payments.createCheckout({
+      tenantId,
+      role,
+      methodType,
+      amountHellers: data.dueHellers,
+      currency: b.currency,
+      description: `Platba za rezervaci ${b.referenceCode}`,
+      customerId: b.customerId ?? undefined,
+      customerEmail: b.customerEmail ?? undefined,
+      bookingId: b.id,
+      successUrl: `${base}/payment/success`,
+      cancelUrl: `${base}/payment/cancel`,
+    });
+    const amount = `${(data.dueHellers / 100).toLocaleString('cs-CZ')} Kč`;
+    await this.dbService.withRlsContext(serviceContext(tenantId), async (tx) => {
+      for (const channel of targets) {
+        await tx.insert(schema.notifications).values({
+          tenantId,
+          channel,
+          templateCode: 'pay_link',
+          recipient: channel === 'email' ? b.customerEmail! : b.customerPhone!,
+          subject: channel === 'email' ? `Platba ${amount} — ${b.tenantName}` : null,
+          body:
+            channel === 'email'
+              ? `Dobrý den ${b.customerName},\n\nposíláme odkaz k zaplacení ${amount} za rezervaci č. ${b.referenceCode}:\n${checkout.checkoutUrl}\n\nDěkujeme,\n${b.tenantName}`
+              : // ASCII text = levnější SMS.
+                `${b.tenantName}: platba ${amount} za rezervaci ${b.referenceCode}: ${checkout.checkoutUrl}`
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, ''),
+          status: 'pending',
+          relatedBookingId: b.id,
+          scheduledAt: new Date(),
+          metadata: { kind: 'pay_link', paymentId: checkout.paymentId },
+        });
+      }
+    });
+    return {
+      amountHellers: data.dueHellers,
+      paymentId: checkout.paymentId,
+      checkoutUrl: checkout.checkoutUrl,
+      sentTo: targets,
     };
   }
 }

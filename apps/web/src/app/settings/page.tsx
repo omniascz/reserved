@@ -66,6 +66,22 @@ const TILES: Tile[] = [
     description: 'Časové okno, storno, přesun, slot interval, připomínky.',
     group: 'operations',
   },
+  {
+    href: '/settings/shared-location',
+    icon: '🏢',
+    title: 'Sdílená provozovna',
+    description: 'Pronájem křesla: víc podniků na jedné adrese se společnou stránkou.',
+    badge: 'new',
+    group: 'operations',
+  },
+  {
+    href: '/settings/permissions',
+    icon: '🔐',
+    title: 'Oprávnění rolí',
+    description: 'Co smí pracovníci a recepce: cizí kalendáře, kontakty klientů, úpravy rezervací.',
+    badge: 'new',
+    group: 'operations',
+  },
 ];
 
 const GROUP_LABELS: Record<Tile['group'], string> = {

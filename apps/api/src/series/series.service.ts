@@ -25,6 +25,9 @@ import { BundlePacksService } from '../bundle-packs/bundle-packs.service.js';
 import { CreditPacksService } from '../credit-packs/credit-packs.service.js';
 import { extractMeetingSettings, type MeetingSettings } from '../settings/settings.types.js';
 import type { CreateSeriesDto } from './dto/series.dto.js';
+import { seriesOccurrence } from './occurrence.js';
+import { employeeServiceTerms } from '../employees/employee-service-terms.js';
+import { cancelPendingBookingNotifications } from '../email/booking-notifications.js';
 
 const MANAGE_ROLES: AppRole[] = ['owner', 'manager', 'employee', 'receptionist'];
 
@@ -45,15 +48,6 @@ function generateReferenceCode(): string {
       .toUpperCase()
       .replace(/[0OIL1]/g, 'X');
   return `S-${part()}-${part()}`;
-}
-
-/** Vrací další výskyt podle frekvence (UTC). */
-function addOccurrence(base: Date, frequency: string, index: number): Date {
-  const d = new Date(base);
-  if (frequency === 'weekly') d.setUTCDate(d.getUTCDate() + 7 * index);
-  else if (frequency === 'biweekly') d.setUTCDate(d.getUTCDate() + 14 * index);
-  else if (frequency === 'monthly') d.setUTCMonth(d.getUTCMonth() + index);
-  return d;
 }
 
 @Injectable()
@@ -82,7 +76,7 @@ export class SeriesService {
       serviceId: string;
       employeeId: string;
       startsAt: string;
-      frequency: 'weekly' | 'biweekly' | 'monthly';
+      frequency: CreateSeriesDto['frequency'];
       occurrences: number;
       customerNote?: string | null;
     },
@@ -103,6 +97,14 @@ export class SeriesService {
     if (!cust) {
       throw new NotFoundException({
         error: { code: 'CUSTOMER_NOT_FOUND', message: 'Zákazník nenalezen.' },
+      });
+    }
+    if (!cust.email && !cust.phone) {
+      throw new BadRequestException({
+        error: {
+          code: 'CUSTOMER_CONTACT_REQUIRED',
+          message: 'Opakovaná rezervace vyžaduje e-mail, nebo telefon zákazníka.',
+        },
       });
     }
     const fullDto: CreateSeriesDto = {
@@ -177,20 +179,35 @@ export class SeriesService {
       const { id: customerId } = await this.customers.findOrCreate(tx, tenantId, {
         firstName,
         lastName,
-        email: dto.customerEmail,
+        email: dto.customerEmail ?? null,
         phone: dto.customerPhone ?? null,
       });
 
       const [tenant] = await tx
-        .select({ slug: schema.tenants.slug, settings: schema.tenants.settings })
+        .select({
+          slug: schema.tenants.slug,
+          settings: schema.tenants.settings,
+          timezone: schema.tenants.timezone,
+        })
         .from(schema.tenants)
         .where(eq(schema.tenants.id, tenantId))
         .limit(1);
       const meeting = extractMeetingSettings(tenant?.settings);
       const slug = tenant?.slug ?? 'reserved';
 
+      // Výskyty se počítají v místním čase pobočky (jinak tenanta), aby
+      // série držela hodinu i přes změnu letního času.
+      const [branch] = await tx
+        .select({ timezone: schema.branches.timezone })
+        .from(schema.branches)
+        .where(and(eq(schema.branches.id, branchId), eq(schema.branches.tenantId, tenantId)))
+        .limit(1);
+      const timezone = branch?.timezone ?? tenant?.timezone ?? 'Europe/Prague';
+
       // 4. Záznam série
       const firstStart = new Date(dto.startsAt);
+      // Délka a cena u konkrétního holiče (vlastní nastavení má přednost).
+      const terms = await employeeServiceTerms(tx, dto.employeeId, service);
       const [series] = await tx
         .insert(schema.bookingSeries)
         .values({
@@ -198,7 +215,7 @@ export class SeriesService {
           serviceId: dto.serviceId,
           employeeId: dto.employeeId,
           customerName: dto.customerName,
-          customerEmail: dto.customerEmail,
+          customerEmail: dto.customerEmail ?? null,
           customerPhone: dto.customerPhone ?? null,
           frequency: dto.frequency,
           startsAt: firstStart,
@@ -213,8 +230,8 @@ export class SeriesService {
       const skipped: Array<{ startsAt: Date }> = [];
 
       for (let i = 0; i < dto.occurrences; i++) {
-        const startsAt = addOccurrence(firstStart, dto.frequency, i);
-        const endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000);
+        const startsAt = seriesOccurrence(firstStart, dto.frequency, i, timezone);
+        const endsAt = new Date(startsAt.getTime() + terms.durationMinutes * 60_000);
         const bufferStartsAt = new Date(startsAt.getTime() - service.bufferBeforeMinutes * 60_000);
         const bufferEndsAt = new Date(endsAt.getTime() + service.bufferAfterMinutes * 60_000);
         const refCode = generateReferenceCode();
@@ -234,14 +251,14 @@ export class SeriesService {
                 seriesId: series!.id,
                 customerId,
                 customerName: dto.customerName,
-                customerEmail: dto.customerEmail,
+                customerEmail: dto.customerEmail ?? null,
                 customerPhone: dto.customerPhone ?? null,
                 startsAt,
                 endsAt,
                 bufferStartsAt,
                 bufferEndsAt,
                 status: 'confirmed',
-                pricePaidHellers: service.priceHellers,
+                pricePaidHellers: terms.priceHellers,
                 currency: service.currency,
                 customerNote: dto.customerNote ?? null,
                 referenceCode: refCode,
@@ -270,22 +287,48 @@ export class SeriesService {
         }
       }
 
-      // 6. Souhrnný e-mail (jedna zpráva za celou sérii).
+      // 6. Souhrnná zpráva (jedna za celou sérii): e-mail, bez e-mailu SMS.
       if (created.length > 0) {
-        const lines = created.map((c, idx) => `${idx + 1}. ${c.startsAt.toISOString()}`).join('\n');
-        await tx.insert(schema.notifications).values({
-          tenantId,
-          channel: 'email',
-          templateCode: 'booking_series_confirmed',
-          recipient: dto.customerEmail,
-          subject: `Potvrzení série termínů — ${service.name}`,
-          body:
-            `Dobrý den,\n\npotvrzujeme sérii ${created.length} termínů (${service.name}):\n` +
-            `${lines}\n\nTěšíme se na vás.`,
-          status: 'pending',
-          scheduledAt: new Date(),
-          metadata: { kind: 'series', seriesId: series!.id },
+        const fmt = new Intl.DateTimeFormat('cs-CZ', {
+          timeZone: timezone,
+          day: 'numeric',
+          month: 'numeric',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
         });
+        const lines = created.map((c, idx) => `${idx + 1}. ${fmt.format(c.startsAt)}`).join('\n');
+        if (dto.customerEmail) {
+          await tx.insert(schema.notifications).values({
+            tenantId,
+            channel: 'email',
+            templateCode: 'booking_series_confirmed',
+            recipient: dto.customerEmail,
+            subject: `Potvrzení série termínů — ${service.name}`,
+            body:
+              `Dobrý den,\n\npotvrzujeme sérii ${created.length} termínů (${service.name}):\n` +
+              `${lines}\n\nTěšíme se na vás.`,
+            status: 'pending',
+            scheduledAt: new Date(),
+            metadata: { kind: 'series', seriesId: series!.id },
+          });
+        } else if (dto.customerPhone) {
+          // ASCII text = levnější SMS (bez diakritiky víc znaků v jedné zprávě).
+          const first = fmt.format(created[0]!.startsAt);
+          await tx.insert(schema.notifications).values({
+            tenantId,
+            channel: 'sms',
+            templateCode: 'booking_series_confirmed',
+            recipient: dto.customerPhone,
+            subject: null,
+            body: `Potvrzujeme ${created.length} opakovanych terminu (${service.name}), prvni ${first}.`
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, ''),
+            status: 'pending',
+            scheduledAt: new Date(),
+            metadata: { kind: 'series', seriesId: series!.id },
+          });
+        }
       }
 
       return {
@@ -394,6 +437,12 @@ export class SeriesService {
             reason: 'series_cancelled',
           });
         }
+        // Připomínky zrušených termínů už neposílat.
+        await cancelPendingBookingNotifications(
+          tx,
+          tenantId,
+          cancelled.map((c) => c.id),
+        );
         return cancelled.map((c) => c.id);
       },
     );

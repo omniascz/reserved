@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
+import { ServiceAddonsEditor } from './ServiceAddonsEditor';
 import {
   AdminApiError,
   clearAuth,
@@ -31,10 +32,24 @@ interface FormState {
   color: string;
   isPublic: boolean;
   capacity: number;
+  depositPercent: string;
   archetype: string;
   sortOrder: number;
   isActive: boolean;
+  priceType: 'fixed' | 'from' | 'free';
+  /** Omezení rezervace na dny (ISO 1–7) a hodiny; prázdné dny = bez omezení. */
+  windowDays: number[];
+  windowFrom: string;
+  windowTo: string;
+  /** Varianty; cena v Kč jako text (editace), id u existujících. */
+  variants: Array<{ id?: string; name: string; durationMinutes: number; priceKc: string }>;
+  /** Výjezd ke klientovi: poplatek za cestu v Kč (text kvůli editaci). */
+  mobileEnabled: boolean;
+  travelFeeKc: string;
+  areaNote: string;
 }
+
+const DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
 
 const EMPTY_FORM: FormState = {
   id: null,
@@ -48,9 +63,18 @@ const EMPTY_FORM: FormState = {
   color: '#3b82f6',
   isPublic: true,
   capacity: 1,
+  depositPercent: '',
   archetype: '',
   sortOrder: 0,
   isActive: true,
+  priceType: 'fixed',
+  windowDays: [],
+  windowFrom: '',
+  windowTo: '',
+  variants: [],
+  mobileEnabled: false,
+  travelFeeKc: '0',
+  areaNote: '',
 };
 
 function formatPrice(hellers: number): string {
@@ -63,6 +87,31 @@ export default function ServicesPage() {
   const router = useRouter();
   const [services, setServices] = useState<AdminServiceFull[]>([]);
   const [categories, setCategories] = useState<AdminServiceCategory[]>([]);
+  // Hromadná úprava: vybrané služby + akce.
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkPercent, setBulkPercent] = useState('');
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+
+  async function runBulk(
+    label: string,
+    change: (s: AdminServiceFull) => Parameters<typeof updateService>[1],
+  ) {
+    setBulkMsg(null);
+    const targets = services.filter((s) => selected.includes(s.id));
+    let done = 0;
+    for (const s of targets) {
+      try {
+        await updateService(s.id, change(s));
+        done++;
+      } catch (e) {
+        setError(`${s.name}: ${e instanceof Error ? e.message : 'chyba'}`);
+      }
+    }
+    setBulkMsg(`${label}: upraveno ${done} z ${targets.length}.`);
+    setSelected([]);
+    reload();
+  }
   const [archetypes, setArchetypes] = useState<ServiceArchetypeSpec[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -118,9 +167,23 @@ export default function ServicesPage() {
       color: s.color ?? '#3b82f6',
       isPublic: s.isPublic,
       capacity: s.capacity,
+      depositPercent: s.depositPercent == null ? '' : String(s.depositPercent),
       archetype: s.archetype ?? '',
       sortOrder: s.sortOrder,
       isActive: s.isActive,
+      priceType: s.metadata?.priceType ?? 'fixed',
+      windowDays: s.metadata?.bookingWindow?.days ?? [],
+      windowFrom: s.metadata?.bookingWindow?.from ?? '',
+      windowTo: s.metadata?.bookingWindow?.to ?? '',
+      variants: (s.metadata?.variants ?? []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        durationMinutes: v.durationMinutes,
+        priceKc: String(v.priceHellers / 100),
+      })),
+      mobileEnabled: !!s.metadata?.mobile?.enabled,
+      travelFeeKc: String((s.metadata?.mobile?.travelFeeHellers ?? 0) / 100),
+      areaNote: s.metadata?.mobile?.areaNote ?? '',
     });
   }
 
@@ -139,8 +202,37 @@ export default function ServicesPage() {
         color: editing.color || null,
         isPublic: editing.isPublic,
         capacity: editing.capacity,
+        depositPercent: editing.depositPercent === '' ? null : Number(editing.depositPercent),
         archetype: editing.archetype || null,
         sortOrder: editing.sortOrder,
+        priceType: editing.priceType,
+        // Okno platí, když je vybraný aspoň den nebo zadaný čas; jinak bez omezení.
+        bookingWindow:
+          editing.windowDays.length > 0 || editing.windowFrom || editing.windowTo
+            ? {
+                days: editing.windowDays,
+                from: editing.windowFrom || '00:00',
+                to: editing.windowTo || '23:59',
+              }
+            : null,
+        variants: editing.variants
+          .filter((v) => v.name.trim())
+          .map((v) => ({
+            ...(v.id && { id: v.id }),
+            name: v.name.trim(),
+            durationMinutes: v.durationMinutes,
+            priceHellers: Math.round(Number(v.priceKc.replace(',', '.')) * 100),
+          })),
+        mobile: editing.mobileEnabled
+          ? {
+              enabled: true,
+              travelFeeHellers: Math.max(
+                0,
+                Math.round(Number(editing.travelFeeKc.replace(',', '.')) * 100) || 0,
+              ),
+              areaNote: editing.areaNote.trim() || null,
+            }
+          : null,
       };
       if (editing.id) {
         await updateService(editing.id, { ...payload, isActive: editing.isActive });
@@ -203,7 +295,7 @@ export default function ServicesPage() {
         )}
 
         {editing && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
               <h3 className="text-lg font-bold mb-4">
                 {editing.id ? 'Upravit službu' : 'Nová služba'}
@@ -289,6 +381,192 @@ export default function ServicesPage() {
                         bufferAfterMinutes: Number(e.target.value) || 0,
                       })
                     }
+                    className="w-full border border-slate-300 rounded px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1" htmlFor="svc-price-type">
+                    Zobrazení ceny
+                  </label>
+                  <select
+                    id="svc-price-type"
+                    value={editing.priceType}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        priceType: e.target.value as FormState['priceType'],
+                      })
+                    }
+                    className="w-full border border-slate-300 rounded px-3 py-2"
+                  >
+                    <option value="fixed">Pevná cena</option>
+                    <option value="from">Cena „od“ (konečná na místě)</option>
+                    <option value="free">Zdarma</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2 space-y-2" data-testid="service-variants">
+                  <span className="block text-sm font-medium">
+                    Varianty (např. krátké / dlouhé vlasy) — zákazník jednu vybere; prázdné = bez
+                    variant
+                  </span>
+                  {editing.variants.map((v, i) => {
+                    const set = (patch: Partial<FormState['variants'][number]>) =>
+                      setEditing({
+                        ...editing,
+                        variants: editing.variants.map((x, j) =>
+                          j === i ? { ...x, ...patch } : x,
+                        ),
+                      });
+                    return (
+                      <div key={i} className="flex flex-wrap gap-2 items-center text-sm">
+                        <input
+                          aria-label={`Název varianty ${i + 1}`}
+                          placeholder="Název"
+                          value={v.name}
+                          onChange={(e) => set({ name: e.target.value })}
+                          className="flex-1 min-w-40 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        <input
+                          type="number"
+                          min={5}
+                          aria-label={`Délka varianty ${i + 1} v minutách`}
+                          value={v.durationMinutes}
+                          onChange={(e) => set({ durationMinutes: Number(e.target.value) })}
+                          className="w-20 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        min
+                        <input
+                          inputMode="decimal"
+                          aria-label={`Cena varianty ${i + 1} v Kč`}
+                          value={v.priceKc}
+                          onChange={(e) => set({ priceKc: e.target.value })}
+                          className="w-24 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        Kč
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditing({
+                              ...editing,
+                              variants: editing.variants.filter((_, j) => j !== i),
+                            })
+                          }
+                          className="text-red-600"
+                        >
+                          Odebrat
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditing({
+                        ...editing,
+                        variants: [
+                          ...editing.variants,
+                          {
+                            name: '',
+                            durationMinutes: editing.durationMinutes,
+                            priceKc: String(editing.priceHellers / 100),
+                          },
+                        ],
+                      })
+                    }
+                    className="text-sm text-brand-700 hover:underline"
+                  >
+                    + Přidat variantu
+                  </button>
+                </div>
+                <div className="md:col-span-2 space-y-2 text-sm" data-testid="service-mobile">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={editing.mobileEnabled}
+                      onChange={(e) => setEditing({ ...editing, mobileEnabled: e.target.checked })}
+                    />
+                    Výjezd ke klientovi (klient zadá adresu)
+                  </label>
+                  {editing.mobileEnabled && (
+                    <div className="flex flex-wrap gap-3">
+                      <label>
+                        Poplatek za cestu (Kč){' '}
+                        <input
+                          inputMode="decimal"
+                          value={editing.travelFeeKc}
+                          onChange={(e) => setEditing({ ...editing, travelFeeKc: e.target.value })}
+                          className="w-24 border border-slate-300 rounded px-2 py-1"
+                        />
+                      </label>
+                      <label className="flex-1 min-w-48">
+                        Kam jezdíte{' '}
+                        <input
+                          value={editing.areaNote}
+                          placeholder="např. Praha 1–10"
+                          maxLength={200}
+                          onChange={(e) => setEditing({ ...editing, areaNote: e.target.value })}
+                          className="w-full border border-slate-300 rounded px-2 py-1"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+                <div className="md:col-span-2" data-testid="service-window">
+                  <span className="block text-sm font-medium mb-1">
+                    Rezervovat jen v tyto dny a hodiny (prázdné = celá pracovní doba)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    {DAYS.map((d, i) => (
+                      <label key={d} className="inline-flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={editing.windowDays.includes(i + 1)}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              windowDays: e.target.checked
+                                ? [...editing.windowDays, i + 1].sort()
+                                : editing.windowDays.filter((x) => x !== i + 1),
+                            })
+                          }
+                        />
+                        {d}
+                      </label>
+                    ))}
+                    <label className="inline-flex items-center gap-1">
+                      od
+                      <input
+                        type="time"
+                        aria-label="Rezervovat od"
+                        value={editing.windowFrom}
+                        onChange={(e) => setEditing({ ...editing, windowFrom: e.target.value })}
+                        className="border border-slate-300 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      do
+                      <input
+                        type="time"
+                        aria-label="Rezervovat do"
+                        value={editing.windowTo}
+                        onChange={(e) => setEditing({ ...editing, windowTo: e.target.value })}
+                        className="border border-slate-300 rounded px-2 py-1"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1" htmlFor="svc-deposit">
+                    Záloha při rezervaci (%)
+                  </label>
+                  <input
+                    id="svc-deposit"
+                    type="number"
+                    min="0"
+                    max="100"
+                    placeholder="bez zálohy"
+                    value={editing.depositPercent}
+                    onChange={(e) => setEditing({ ...editing, depositPercent: e.target.value })}
                     className="w-full border border-slate-300 rounded px-3 py-2"
                   />
                 </div>
@@ -386,6 +664,7 @@ export default function ServicesPage() {
                     className="w-full border border-slate-300 rounded px-3 py-2"
                   />
                 </div>
+                {editing.id && <ServiceAddonsEditor serviceId={editing.id} />}
                 <div className="md:col-span-2 flex flex-wrap gap-4">
                   <label className="inline-flex items-center gap-2 text-sm">
                     <input
@@ -424,10 +703,93 @@ export default function ServicesPage() {
           </div>
         )}
 
+        {selected.length > 0 && (
+          <div
+            className="mt-4 bg-white rounded-xl border border-brand-300 p-3 flex flex-wrap items-center gap-3 text-sm"
+            data-testid="bulk-bar"
+          >
+            <strong>Vybráno {selected.length}</strong>
+            <label className="inline-flex items-center gap-1">
+              Cena ±
+              <input
+                type="number"
+                aria-label="Změna ceny v procentech"
+                value={bulkPercent}
+                onChange={(e) => setBulkPercent(e.target.value)}
+                className="w-20 border border-slate-300 rounded px-2 py-1"
+              />
+              %
+            </label>
+            <button
+              type="button"
+              disabled={!bulkPercent || Number(bulkPercent) <= -100}
+              onClick={() =>
+                runBulk('Cena', (s) => ({
+                  // Zaokrouhlit na celé koruny.
+                  priceHellers:
+                    Math.round((s.priceHellers * (1 + Number(bulkPercent) / 100)) / 100) * 100,
+                }))
+              }
+              className="px-3 py-1 rounded bg-slate-800 text-white disabled:opacity-40"
+            >
+              Změnit ceny
+            </button>
+            <select
+              aria-label="Hromadně přesunout do kategorie"
+              value={bulkCategory}
+              onChange={(e) => setBulkCategory(e.target.value)}
+              className="border border-slate-300 rounded px-2 py-1"
+            >
+              <option value="">— kategorie —</option>
+              <option value="none">Bez kategorie</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkCategory}
+              onClick={() =>
+                runBulk('Kategorie', () => ({
+                  categoryId: bulkCategory === 'none' ? null : bulkCategory,
+                }))
+              }
+              className="px-3 py-1 rounded bg-slate-800 text-white disabled:opacity-40"
+            >
+              Přesunout
+            </button>
+            <button
+              type="button"
+              onClick={() => runBulk('Widget', () => ({ isPublic: false }))}
+              className="px-3 py-1 rounded border border-slate-300"
+            >
+              Skrýt ve widgetu
+            </button>
+            <button
+              type="button"
+              onClick={() => runBulk('Widget', () => ({ isPublic: true }))}
+              className="px-3 py-1 rounded border border-slate-300"
+            >
+              Zobrazit ve widgetu
+            </button>
+          </div>
+        )}
+        {bulkMsg && <p className="mt-2 text-sm text-emerald-700">{bulkMsg}</p>}
+
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mt-4">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
+                <th className="px-2 py-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Vybrat všechny služby"
+                    checked={services.length > 0 && selected.length === services.length}
+                    onChange={(e) => setSelected(e.target.checked ? services.map((s) => s.id) : [])}
+                  />
+                </th>
                 <th className="text-left px-4 py-3 font-semibold">Služba</th>
                 <th className="text-left px-4 py-3 font-semibold">Kategorie</th>
                 <th className="text-center px-4 py-3 font-semibold">Délka</th>
@@ -439,7 +801,7 @@ export default function ServicesPage() {
             <tbody>
               {!loading && services.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-slate-500">
+                  <td colSpan={7} className="text-center py-8 text-slate-500">
                     Žádné služby. Vytvoř první (např. „Střih dámský 60 min za 500 Kč").
                   </td>
                 </tr>
@@ -448,6 +810,18 @@ export default function ServicesPage() {
                 const cat = categories.find((c) => c.id === s.categoryId);
                 return (
                   <tr key={s.id} className="border-b border-slate-100">
+                    <td className="px-2 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Vybrat ${s.name}`}
+                        checked={selected.includes(s.id)}
+                        onChange={(e) =>
+                          setSelected((c) =>
+                            e.target.checked ? [...c, s.id] : c.filter((x) => x !== s.id),
+                          )
+                        }
+                      />
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {s.color && (

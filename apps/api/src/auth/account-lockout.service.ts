@@ -39,7 +39,7 @@ export const OKNO_MINUT = 15;
 /** Jak dlouho zámek trvá od posledního neúspěšného pokusu (minuty). */
 export const ZAMEK_MINUT = 15;
 
-export type DuvodNeuspechu = 'bad_password' | 'unknown_user' | 'inactive_user';
+export type DuvodNeuspechu = 'bad_password' | 'bad_totp' | 'unknown_user' | 'inactive_user';
 
 export interface StavZamku {
   zamceno: boolean;

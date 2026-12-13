@@ -1,7 +1,14 @@
 // SettingsService — čtení/zápis tenants.settings (booking rules, atd.)
 
+import {
+  EDITABLE_TEMPLATES,
+  TEMPLATE_PLACEHOLDERS,
+  defaultTemplate,
+  templateOverrideFromSettings,
+  type EditableTemplateCode,
+} from '../email/templates.js';
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
@@ -15,6 +22,9 @@ import {
   PaymentSettingsSchema,
   extractBookingRules,
   extractLoyaltySettings,
+  extractRolePermissions,
+  RolePermissionsSchema,
+  type RolePermissions,
   extractMeetingSettings,
   extractNotificationSettings,
   extractPaymentSettings,
@@ -91,7 +101,8 @@ export class SettingsService {
       const current = (rows[0]?.settings as Record<string, unknown> | null) ?? {};
       const currentRules = extractBookingRules(current);
       const merged = BookingRulesSchema.parse({ ...currentRules, ...input });
-      const newSettings = { ...current, bookingRules: merged };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ bookingRules: merged })}::jsonb`;
 
       await tx
         .update(schema.tenants)
@@ -147,7 +158,8 @@ export class SettingsService {
       }
 
       const parsed = CancellationPolicySchema.parse(merged);
-      const newSettings = { ...current, cancellationPolicy: parsed };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ cancellationPolicy: parsed })}::jsonb`;
 
       await tx
         .update(schema.tenants)
@@ -176,6 +188,49 @@ export class SettingsService {
     });
   }
 
+  // ─── Texty zpráv zákazníkům (C6) ─────────────────────────────────────
+
+  async getMessageTemplates(tenantId: string, userId: string, role: AppRole) {
+    assertCanManage(role);
+    const [row] = await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
+        .select({ settings: schema.tenants.settings })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1),
+    );
+    return {
+      placeholders: TEMPLATE_PLACEHOLDERS,
+      templates: EDITABLE_TEMPLATES.map((code) => {
+        const custom = templateOverrideFromSettings(row?.settings, code);
+        return { code, default: defaultTemplate(code), custom, isCustom: !!custom };
+      }),
+    };
+  }
+
+  /** Uloží vlastní text (null = zpět na výchozí). Mění jen svůj klíč. */
+  async setMessageTemplate(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    code: EditableTemplateCode,
+    value: { subject: string; body: string } | null,
+  ) {
+    assertCanManage(role);
+    await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
+        .update(schema.tenants)
+        .set({
+          settings: value
+            ? sql`jsonb_set(coalesce(${schema.tenants.settings}, '{}'::jsonb) || jsonb_build_object('messageTemplates', coalesce(${schema.tenants.settings}->'messageTemplates', '{}'::jsonb)), ${`{messageTemplates,${code}}`}::text[], ${JSON.stringify(value)}::jsonb)`
+            : sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) #- ${`{messageTemplates,${code}}`}::text[]`,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.tenants.id, tenantId)),
+    );
+    return this.getMessageTemplates(tenantId, userId, role);
+  }
+
   async updateNotificationSettings(
     tenantId: string,
     userId: string,
@@ -192,7 +247,8 @@ export class SettingsService {
       const current = (rows[0]?.settings as Record<string, unknown> | null) ?? {};
       const currentSettings = extractNotificationSettings(current);
       const merged = NotificationSettingsSchema.parse({ ...currentSettings, ...input });
-      const newSettings = { ...current, notifications: merged };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ notifications: merged })}::jsonb`;
 
       await tx
         .update(schema.tenants)
@@ -204,6 +260,37 @@ export class SettingsService {
   }
 
   // ─── Loyalty (sprint 10.8) ──────────────────────────────────────────
+
+  async getRolePermissions(tenantId: string, userId: string, role: AppRole) {
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [t] = await tx
+        .select({ settings: schema.tenants.settings })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1);
+      return extractRolePermissions(t?.settings);
+    });
+  }
+
+  async updateRolePermissions(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    input: RolePermissions,
+  ): Promise<RolePermissions> {
+    assertCanManage(role);
+    const parsed = RolePermissionsSchema.parse(input);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      await tx
+        .update(schema.tenants)
+        .set({
+          settings: sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ permissions: parsed })}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.tenants.id, tenantId));
+      return parsed;
+    });
+  }
 
   async getLoyaltySettings(
     tenantId: string,
@@ -235,7 +322,8 @@ export class SettingsService {
         .limit(1);
       const current = (rows[0]?.settings as Record<string, unknown> | null) ?? {};
       const merged = LoyaltySettingsSchema.parse({ ...extractLoyaltySettings(current), ...input });
-      const newSettings = { ...current, loyalty: merged };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ loyalty: merged })}::jsonb`;
       await tx
         .update(schema.tenants)
         .set({ settings: newSettings, updatedAt: new Date() })
@@ -274,7 +362,8 @@ export class SettingsService {
         .limit(1);
       const current = (rows[0]?.settings as Record<string, unknown> | null) ?? {};
       const merged = MeetingSettingsSchema.parse({ ...extractMeetingSettings(current), ...input });
-      const newSettings = { ...current, meeting: merged };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ meeting: merged })}::jsonb`;
       await tx
         .update(schema.tenants)
         .set({ settings: newSettings, updatedAt: new Date() })
@@ -317,7 +406,8 @@ export class SettingsService {
         .limit(1);
       const current = (rows[0]?.settings as Record<string, unknown> | null) ?? {};
       const merged = PaymentSettingsSchema.parse({ ...extractPaymentSettings(current), ...input });
-      const newSettings = { ...current, payments: merged };
+      // Jen vlastní klíč (atomicky v SQL): souběžné uložení jiné sekce ho nepřepíše.
+      const newSettings = sql`coalesce(${schema.tenants.settings}, '{}'::jsonb) || ${JSON.stringify({ payments: merged })}::jsonb`;
       await tx
         .update(schema.tenants)
         .set({ settings: newSettings, updatedAt: new Date() })

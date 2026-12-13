@@ -35,7 +35,7 @@ interface Recipient {
   id: string;
   firstName: string;
   lastName: string;
-  email: string;
+  email: string | null;
   phone: string | null;
 }
 
@@ -77,14 +77,21 @@ export class MarketingService {
   }
 
   async list(tenantId: string, userId: string, role: AppRole) {
-    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
-      return tx
+    const rows = await this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
         .select()
         .from(schema.marketingCampaigns)
         .where(eq(schema.marketingCampaigns.tenantId, tenantId))
         .orderBy(desc(schema.marketingCampaigns.createdAt))
-        .limit(200);
-    });
+        .limit(200),
+    );
+    // Naplánovaná kampaň, jejíž čas už nastal, je pro salon odeslaná (zprávy rozesílá worker).
+    const now = Date.now();
+    return rows.map((c) =>
+      c.status === 'scheduled' && c.sentAt && c.sentAt.getTime() <= now
+        ? { ...c, status: 'sent' }
+        : c,
+    );
   }
 
   /** Vyřeší segment na seznam příjemců (jen s marketing souhlasem + kontaktem pro kanál). */
@@ -101,6 +108,9 @@ export class MarketingService {
       eq(schema.customers.marketingOptIn, true),
     ];
 
+    if (channel === 'email') {
+      conds.push(sql`${schema.customers.email} IS NOT NULL AND ${schema.customers.email} <> ''`);
+    }
     // SMS i WhatsApp jdou na telefon → vyžaduj vyplněné číslo.
     if (channel === 'sms' || channel === 'whatsapp') {
       conds.push(sql`${schema.customers.phone} IS NOT NULL AND ${schema.customers.phone} <> ''`);
@@ -166,7 +176,14 @@ export class MarketingService {
     });
   }
 
-  async send(tenantId: string, userId: string, role: AppRole, campaignId: string) {
+  async send(
+    tenantId: string,
+    userId: string,
+    role: AppRole,
+    campaignId: string,
+    /** Plánované odeslání (budoucí čas); bez něj hned. */
+    scheduledAt?: Date,
+  ) {
     assertCanManage(role);
 
     // Dokud majitel nepotvrdí svůj e-mail, nesmí přes naši infrastrukturu
@@ -197,9 +214,15 @@ export class MarketingService {
           error: { code: 'CAMPAIGN_NOT_FOUND', message: 'Kampaň nenalezena.' },
         });
       }
-      if (campaign.status === 'sent') {
+      if (campaign.status === 'sent' || campaign.status === 'scheduled') {
         throw new BadRequestException({
-          error: { code: 'ALREADY_SENT', message: 'Kampaň už byla odeslána.' },
+          error: {
+            code: 'ALREADY_SENT',
+            message:
+              campaign.status === 'scheduled'
+                ? 'Kampaň už je naplánovaná — nejdřív zrušte plán.'
+                : 'Kampaň už byla odeslána.',
+          },
         });
       }
 
@@ -210,7 +233,8 @@ export class MarketingService {
         campaign.audience as AudienceDef,
       );
 
-      const now = new Date();
+      // Odhlášení se kontroluje i v okamžiku odeslání (notifications worker).
+      const now = scheduledAt ?? new Date();
       let sent = 0;
       for (const r of recipients) {
         const recipient = campaign.channel === 'email' ? r.email : r.phone;
@@ -224,17 +248,64 @@ export class MarketingService {
           body: campaign.body,
           status: 'pending',
           scheduledAt: now,
-          metadata: { campaignId: campaign.id, kind: 'marketing' },
+          metadata: { campaignId: campaign.id, kind: 'marketing', customerId: r.id },
         });
         sent++;
       }
 
       await tx
         .update(schema.marketingCampaigns)
-        .set({ status: 'sent', sentCount: sent, sentAt: now, updatedAt: now })
+        .set({
+          status: scheduledAt ? 'scheduled' : 'sent',
+          sentCount: sent,
+          sentAt: now,
+          updatedAt: new Date(),
+        })
         .where(eq(schema.marketingCampaigns.id, campaignId));
 
-      return { sentCount: sent };
+      return { sentCount: sent, scheduledAt: scheduledAt?.toISOString() ?? null };
+    });
+  }
+
+  /** Zruší naplánovanou kampaň: smaže dosud neodeslané zprávy, kampaň zpět na koncept. */
+  async cancelScheduled(tenantId: string, userId: string, role: AppRole, campaignId: string) {
+    assertCanManage(role);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const [campaign] = await tx
+        .select({ status: schema.marketingCampaigns.status })
+        .from(schema.marketingCampaigns)
+        .where(
+          and(
+            eq(schema.marketingCampaigns.id, campaignId),
+            eq(schema.marketingCampaigns.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (!campaign) {
+        throw new NotFoundException({
+          error: { code: 'CAMPAIGN_NOT_FOUND', message: 'Kampaň nenalezena.' },
+        });
+      }
+      if (campaign.status !== 'scheduled') {
+        throw new BadRequestException({
+          error: { code: 'NOT_SCHEDULED', message: 'Kampaň není naplánovaná.' },
+        });
+      }
+      const removed = await tx
+        .delete(schema.notifications)
+        .where(
+          and(
+            eq(schema.notifications.tenantId, tenantId),
+            eq(schema.notifications.status, 'pending'),
+            sql`${schema.notifications.metadata}->>'campaignId' = ${campaignId}`,
+          ),
+        )
+        .returning({ id: schema.notifications.id });
+      await tx
+        .update(schema.marketingCampaigns)
+        .set({ status: 'draft', sentCount: 0, sentAt: null, updatedAt: new Date() })
+        .where(eq(schema.marketingCampaigns.id, campaignId));
+      return { removed: removed.length };
     });
   }
 }

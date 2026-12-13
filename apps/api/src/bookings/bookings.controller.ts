@@ -1,3 +1,4 @@
+import { RolePermissionsInterceptor } from '../permissions/role-permissions.interceptor.js';
 import {
   Body,
   Controller,
@@ -6,23 +7,30 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
+  UseInterceptors,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
 import {
   AdminCreateBookingSchema,
+  AdminGroupBookingSchema,
+  type AdminGroupBookingDto,
   CancelBookingSchema,
   RescheduleBookingSchema,
+  UpdateBookingDetailsSchema,
   type AdminCreateBookingDto,
   type CancelBookingDto,
   type RescheduleBookingDto,
+  type UpdateBookingDetailsDto,
 } from './dto/booking.dto.js';
 import { BookingsService } from './bookings.service.js';
 
 @Controller('admin/bookings')
+@UseInterceptors(RolePermissionsInterceptor)
 export class BookingsController {
   constructor(@Inject(BookingsService) private readonly svc: BookingsService) {}
 
@@ -81,6 +89,29 @@ export class BookingsController {
   ) {
     const data = await this.svc.reschedule(user.tenantId, user.sub, user.role, id, dto);
     return { data };
+  }
+
+  @Patch(':id/details')
+  async updateDetails(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(UpdateBookingDetailsSchema)) dto: UpdateBookingDetailsDto,
+  ) {
+    return { data: await this.svc.updateDetails(user.tenantId, user.sub, user.role, id, dto) };
+  }
+
+  @Post('group')
+  @HttpCode(201)
+  async createGroup(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(AdminGroupBookingSchema)) dto: AdminGroupBookingDto,
+  ) {
+    return { data: await this.svc.adminCreateGroup(user.tenantId, user.sub, user.role, dto) };
+  }
+
+  @Post(':id/approve')
+  async approve(@CurrentUser() user: AccessTokenPayload, @Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.svc.approve(user.tenantId, user.sub, user.role, id) };
   }
 
   @Post(':id/mark-no-show')

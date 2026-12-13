@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
-import { listEmployees, type PublicEmployee, type PublicService } from '@/lib/api';
+import { ANY_EMPLOYEE, listEmployees, type PublicEmployee, type PublicService } from '@/lib/api';
 
 export function EmployeeStep({
   slug,
@@ -49,6 +49,20 @@ export function EmployeeStep({
         <div className="text-slate-500 text-center py-8">{t('employee.none')}</div>
       ) : (
         <div className="grid sm:grid-cols-2 gap-3">
+          {employees.length > 1 && (
+            <button
+              onClick={() => onPick(ANY_EMPLOYEE)}
+              className="text-left p-4 border border-brand-300 bg-brand-50 rounded-lg hover:border-brand-500 hover:shadow-md transition flex items-center gap-4"
+            >
+              <div className="w-12 h-12 rounded-full flex items-center justify-center bg-brand-600 text-white font-bold text-lg shrink-0">
+                ?
+              </div>
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">{t('employee.any')}</div>
+                <div className="text-sm text-slate-500">{t('employee.anyHint')}</div>
+              </div>
+            </button>
+          )}
           {employees.map((e) => (
             <button
               key={e.id}
@@ -66,6 +80,12 @@ export function EmployeeStep({
                   {e.displayName ?? `${e.firstName} ${e.lastName}`}
                 </div>
                 {e.title && <div className="text-sm text-slate-500">{e.title}</div>}
+                {e.rating && (
+                  <div className="text-sm text-amber-600" data-testid="employee-rating">
+                    ★ {e.rating.average.toLocaleString('cs-CZ')}{' '}
+                    <span className="text-slate-500">({e.rating.count})</span>
+                  </div>
+                )}
               </div>
             </button>
           ))}

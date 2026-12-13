@@ -386,7 +386,7 @@ export class SubscriptionsService {
         mode: 'subscription',
         payment_method_types: ['card'],
         line_items: [{ price: stripePriceId, quantity: 1 }],
-        customer_email: customer.email,
+        customer_email: customer.email ?? undefined,
         success_url: dto.successUrl,
         cancel_url: dto.cancelUrl,
         subscription_data: {

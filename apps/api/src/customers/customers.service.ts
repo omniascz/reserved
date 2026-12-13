@@ -38,28 +38,94 @@ export class CustomersService {
    *
    * Předá se hotová transakce — voláme uvnitř větší booking transakce.
    */
+  /**
+   * Člen rodiny / kamarád hlavního klienta („Rodina a přátelé“): najde jeho kartu
+   * podle jména pod hlavním klientem, jinak ji založí. Kontakt nemá — zprávy jdou
+   * hlavnímu klientovi.
+   */
+  async findOrCreateMember(
+    tx: Database,
+    tenantId: string,
+    parentCustomerId: string,
+    input: { name: string; relation: string },
+  ): Promise<{ id: string }> {
+    const parts = input.name.trim().split(/\s+/);
+    const firstName = parts[0] ?? input.name.trim();
+    const lastName = parts.slice(1).join(' ');
+    const [existing] = await tx
+      .select({ id: schema.customers.id })
+      .from(schema.customers)
+      .where(
+        and(
+          eq(schema.customers.tenantId, tenantId),
+          eq(schema.customers.parentCustomerId, parentCustomerId),
+          sql`lower(${schema.customers.firstName}) = ${firstName.toLowerCase()}`,
+          sql`lower(${schema.customers.lastName}) = ${lastName.toLowerCase()}`,
+          isNull(schema.customers.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (existing) return existing;
+    const [created] = await tx
+      .insert(schema.customers)
+      .values({
+        tenantId,
+        firstName,
+        lastName,
+        email: null,
+        phone: null,
+        parentCustomerId,
+        relation: input.relation,
+        metadata: { source: 'family_member' },
+      })
+      .returning({ id: schema.customers.id });
+    return created!;
+  }
+
   async findOrCreate(
     tx: Database,
     tenantId: string,
     input: {
       firstName: string;
       lastName: string;
-      email: string;
+      /** null = jen telefon; zákazník se pak páruje podle telefonu. */
+      email: string | null | undefined;
       phone?: string | null;
+      /** Zákazník právě zaškrtl souhlas s nabídkami — uloží se i kdy a odkud. */
+      marketingOptIn?: boolean;
+      consentSource?: string;
     },
   ): Promise<{ id: string; isNew: boolean }> {
-    const existing = await tx
-      .select({ id: schema.customers.id })
-      .from(schema.customers)
-      .where(
-        and(
-          eq(schema.customers.tenantId, tenantId),
-          eq(schema.customers.email, input.email.toLowerCase()),
-        ),
-      )
-      .limit(1);
+    const consent = input.marketingOptIn
+      ? {
+          marketingOptIn: true,
+          metadata: sql`coalesce(${schema.customers.metadata}, '{}'::jsonb) || ${JSON.stringify({
+            marketingConsent: { at: new Date().toISOString(), source: input.consentSource ?? null },
+          })}::jsonb`,
+        }
+      : null;
+    const email = input.email ? input.email.toLowerCase() : null;
+    // Bez e-mailu a bez telefonu nejde zákazníka spárovat → vždy nový záznam.
+    const match = email
+      ? eq(schema.customers.email, email)
+      : input.phone
+        ? eq(schema.customers.phone, input.phone)
+        : null;
+    const existing = match
+      ? await tx
+          .select({ id: schema.customers.id })
+          .from(schema.customers)
+          .where(and(eq(schema.customers.tenantId, tenantId), match))
+          .limit(1)
+      : [];
 
     if (existing[0]) {
+      if (consent) {
+        await tx
+          .update(schema.customers)
+          .set({ ...consent, updatedAt: new Date() })
+          .where(eq(schema.customers.id, existing[0].id));
+      }
       return { id: existing[0].id, isNew: false };
     }
 
@@ -69,10 +135,13 @@ export class CustomersService {
         tenantId,
         firstName: input.firstName,
         lastName: input.lastName,
-        email: input.email.toLowerCase(),
+        email,
         phone: input.phone ?? null,
       })
       .returning({ id: schema.customers.id });
+    if (consent) {
+      await tx.update(schema.customers).set(consent).where(eq(schema.customers.id, created!.id));
+    }
 
     return { id: created!.id, isNew: true };
   }
@@ -197,8 +266,38 @@ export class CustomersService {
           .filter((b) => b.status === 'completed')
           .reduce((sum, b) => sum + b.pricePaidHellers, 0);
 
+        // Rodina a přátelé: hlavní karta a členové objednávaní přes ni.
+        const [parent] = customer.parentCustomerId
+          ? await tx
+              .select({
+                id: schema.customers.id,
+                firstName: schema.customers.firstName,
+                lastName: schema.customers.lastName,
+              })
+              .from(schema.customers)
+              .where(eq(schema.customers.id, customer.parentCustomerId))
+              .limit(1)
+          : [];
+        const members = await tx
+          .select({
+            id: schema.customers.id,
+            firstName: schema.customers.firstName,
+            lastName: schema.customers.lastName,
+            relation: schema.customers.relation,
+          })
+          .from(schema.customers)
+          .where(
+            and(
+              eq(schema.customers.tenantId, tenantId),
+              eq(schema.customers.parentCustomerId, customerId),
+              isNull(schema.customers.deletedAt),
+            ),
+          );
+
         return {
           customer,
+          parent: parent ?? null,
+          members,
           tags,
           notes,
           bookings,
@@ -239,6 +338,7 @@ export class CustomersService {
           ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
           ...(dto.customerType !== undefined ? { customerType: dto.customerType } : {}),
           ...(dto.marketingOptIn !== undefined ? { marketingOptIn: dto.marketingOptIn } : {}),
+          ...(dto.trusted !== undefined ? { trusted: dto.trusted } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(schema.customers.id, customerId), eq(schema.customers.tenantId, tenantId)))

@@ -24,6 +24,8 @@ export default function TenantWidgetPage({ params }: { params: { slug: string } 
 
 function PageInner({ slug }: { slug: string }) {
   const t = useT();
+  // Návrat z platební brány po zaplacení zálohy (?zaloha=REFERENCE).
+  const depositRef = useSearchParams().get('zaloha');
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,6 +74,14 @@ function PageInner({ slug }: { slug: string }) {
 
       <div className="min-h-screen p-4 md:p-8">
         <div className="max-w-3xl mx-auto">
+          {depositRef && (
+            <div
+              className="mb-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg p-3 text-sm"
+              role="status"
+            >
+              {t('deposit.returned', { ref: depositRef })}
+            </div>
+          )}
           <header className="mb-6 flex items-center gap-3">
             {tenant.theme?.logoUrl && (
               // eslint-disable-next-line @next/next/no-img-element

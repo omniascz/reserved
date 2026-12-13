@@ -48,6 +48,28 @@ export class ReferralsService {
     );
   }
 
+  /** Kód přihlášeného zákazníka (portál) + počet úspěšných doporučení. */
+  async codeForCustomer(tenantId: string, customerId: string) {
+    return this.dbService.withRlsContext(serviceContext(tenantId), async (tx) => {
+      const code = await this.getOrCreateCode(tx, tenantId, customerId);
+      const [r] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(schema.referralRedemptions)
+        .where(eq(schema.referralRedemptions.codeId, code.id));
+      const [t] = await tx
+        .select({ slug: schema.tenants.slug })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1);
+      const widget = (process.env.WIDGET_BASE_URL ?? 'http://localhost:4004').replace(/\/$/, '');
+      return {
+        code: code.code,
+        redemptions: r?.n ?? 0,
+        shareUrl: `${widget}/${t?.slug ?? ''}?ref=${code.code}`,
+      };
+    });
+  }
+
   private async getOrCreateCode(tx: Database, tenantId: string, customerId: string) {
     const [existing] = await tx
       .select()
@@ -109,7 +131,7 @@ export class ReferralsService {
         .from(schema.customers)
         .where(eq(schema.customers.id, code.customerId))
         .limit(1);
-      if (referrer && referrer.email.toLowerCase() === input.refereeEmail.toLowerCase()) {
+      if (referrer?.email && referrer.email.toLowerCase() === input.refereeEmail.toLowerCase()) {
         throw new BadRequestException({
           error: { code: 'SELF_REFERRAL', message: 'Nelze doporučit sám sebe.' },
         });

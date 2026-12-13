@@ -19,9 +19,19 @@ import {
 import { NoShowRiskBadge } from '@/components/NoShowRiskBadge';
 import { CustomerBundlePacks } from './CustomerBundlePacks';
 import { CustomerCreditPacks } from './CustomerCreditPacks';
+import { CustomerLoyalty } from './CustomerLoyalty';
 import { CustomerPayments } from './CustomerPayments';
+import { CustomerSavedCards } from './CustomerSavedCards';
 import { CustomerSubscriptions } from './CustomerSubscriptions';
 import { CustomerTimePacks } from './CustomerTimePacks';
+import { CustomerTypeAndMerge } from './CustomerTypeAndMerge';
+
+const NOTE_CATEGORY: Record<string, string> = {
+  general: 'Obecná',
+  preferences: 'Přání zákazníka',
+  medical: 'Alergie / zdraví (ukáže se u rezervace)',
+  warning: 'Upozornění (ukáže se u rezervace)',
+};
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Čeká',
@@ -37,6 +47,7 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
   const [error, setError] = useState<string | null>(null);
   const [newTag, setNewTag] = useState('');
   const [newNote, setNewNote] = useState('');
+  const [noteCategory, setNoteCategory] = useState('general');
   // GDPR panel
   const [gdprBusy, setGdprBusy] = useState(false);
   const [gdprSummary, setGdprSummary] = useState<string | null>(null);
@@ -95,8 +106,9 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
     const note = newNote.trim();
     if (!note) return;
     try {
-      await addCustomerNote(params.id, note);
+      await addCustomerNote(params.id, note, noteCategory);
       setNewNote('');
+      setNoteCategory('general');
       reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Chyba');
@@ -207,6 +219,13 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
           <NoShowRiskBadge customerId={c.id} showDetails />
         </div>
 
+        <CustomerTypeAndMerge
+          customer={c}
+          parent={detail.parent}
+          members={detail.members}
+          onChanged={reload}
+        />
+
         <div className="grid md:grid-cols-2 gap-6">
           {/* TAGS */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
@@ -260,6 +279,18 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
                 rows={2}
                 className="w-full px-3 py-1.5 border border-slate-300 rounded text-sm"
               />
+              <select
+                aria-label="Typ poznámky"
+                value={noteCategory}
+                onChange={(e) => setNoteCategory(e.target.value)}
+                className="mr-2 px-2 py-1.5 border border-slate-300 rounded text-sm"
+              >
+                {Object.entries(NOTE_CATEGORY).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
               <button
                 type="submit"
                 disabled={!newNote.trim()}
@@ -276,7 +307,8 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
                 <li key={n.id} className="border-l-2 border-slate-200 pl-3 py-1">
                   <div className="text-sm text-slate-700 whitespace-pre-wrap">{n.note}</div>
                   <div className="text-xs text-slate-400 mt-1">
-                    {new Date(n.createdAt).toLocaleString('cs-CZ')} · {n.category}
+                    {new Date(n.createdAt).toLocaleString('cs-CZ')} ·{' '}
+                    {NOTE_CATEGORY[n.category] ?? n.category}
                   </div>
                 </li>
               ))}
@@ -326,6 +358,10 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
         </div>
 
         <div className="mt-6">
+          <CustomerLoyalty customerId={params.id} />
+        </div>
+
+        <div className="mt-6">
           <CustomerCreditPacks customerId={params.id} />
         </div>
 
@@ -343,6 +379,10 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
 
         <div className="mt-6">
           <CustomerPayments customerId={params.id} />
+        </div>
+
+        <div className="mt-6">
+          <CustomerSavedCards customerId={params.id} />
         </div>
 
         {/* GDPR — export a výmaz osobních údajů */}

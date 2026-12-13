@@ -21,6 +21,10 @@ import { DbService } from '../db/db.service.js';
 import { EmailService } from '../email/email.service.js';
 import { EventBus } from '../rules/events.bus.js';
 import { MakeupService } from '../makeup/makeup.service.js';
+import { cancelPendingBookingNotifications } from '../email/booking-notifications.js';
+import { BookingRemindersService } from '../email/booking-reminders.service.js';
+import { AvailabilityService } from '../availability/availability.service.js';
+import { CalendarSyncService } from '../calendars/calendar-sync.service.js';
 import { extractBookingRules } from '../settings/settings.types.js';
 import {
   extractCancellationPolicy,
@@ -48,6 +52,9 @@ export class PortalMeService {
     @Inject(TimePacksService) private readonly timePacks: TimePacksService,
     @Inject(SubscriptionsService) private readonly subscriptions: SubscriptionsService,
     @Inject(MakeupService) private readonly makeup: MakeupService,
+    @Inject(BookingRemindersService) private readonly reminders: BookingRemindersService,
+    @Inject(AvailabilityService) private readonly availability: AvailabilityService,
+    @Inject(CalendarSyncService) private readonly calendars: CalendarSyncService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -231,6 +238,9 @@ export class PortalMeService {
           metadata: { source: 'portal', stornoOutcome: outcome.reasonCode },
         });
 
+        // Připomínky a výzvy k potvrzení zrušeného termínu už neposílat.
+        await cancelPendingBookingNotifications(tx, tenantId, [bookingId]);
+
         return { booking: updated!, tenantName: tenant?.name ?? nazevProduktu(), outcome };
       },
     );
@@ -275,7 +285,8 @@ export class PortalMeService {
     }
 
     // Pozdní storno s politikou „náhradový kredit" → vydej náhradu.
-    if (outcome.issueMakeup) {
+    // Náhrada se páruje podle e-mailu — rezervace bez e-mailu ji dostat nemůže.
+    if (outcome.issueMakeup && result.booking.customerEmail) {
       try {
         await this.makeup.issueForCancel(tenantId, {
           customerId: result.booking.customerId,
@@ -288,6 +299,9 @@ export class PortalMeService {
         // ignoruj — storno proběhlo, náhrada je „bonus navíc"
       }
     }
+
+    // Google Calendar — smaž událost (dřív zůstala viset v kalendáři).
+    void this.calendars.bookingCancelled(tenantId, result.booking.id);
 
     // Emit domain event → rules engine reaguje
     await this.emitBookingEvent('booking_cancelled', tenantId, result.booking, dto.reason);
@@ -375,8 +389,11 @@ export class PortalMeService {
           .limit(1);
         if (!service) throw new Error('Service not found');
 
+        // Přesun drží délku rezervace (může být vlastní u zaměstnance nebo upravená adminem).
         const newStartsAt = new Date(dto.newStartsAt);
-        const newEndsAt = new Date(newStartsAt.getTime() + service.durationMinutes * 60_000);
+        const newEndsAt = new Date(
+          newStartsAt.getTime() + (booking.endsAt.getTime() - booking.startsAt.getTime()),
+        );
         const newBufferStartsAt = new Date(
           newStartsAt.getTime() - service.bufferBeforeMinutes * 60_000,
         );
@@ -389,6 +406,19 @@ export class PortalMeService {
               code: 'TOO_LATE',
               message: `Nový čas musí být alespoň ${rules.minHoursBefore}h od teď.`,
             },
+          });
+        }
+
+        // Nový čas musí být v pracovní době a volný (stejná pravidla jako
+        // nabídka termínů) — dřív šlo přesunout třeba na noc.
+        if (booking.employeeId) {
+          await this.availability.assertSlotBookable({
+            tenantId,
+            serviceId: booking.serviceId,
+            employeeId: booking.employeeId,
+            branchId: booking.branchId,
+            startsAt: newStartsAt,
+            excludeBookingId: booking.id,
           });
         }
 
@@ -420,6 +450,15 @@ export class PortalMeService {
             },
           });
 
+          // Připomínka starého termínu neplatí — po commitu se naplánuje nová.
+          await cancelPendingBookingNotifications(
+            tx,
+            tenantId,
+            [bookingId],
+            ['booking_reminder'],
+            'booking_rescheduled',
+          );
+
           return {
             booking: updated!,
             oldStartsAt: booking.startsAt,
@@ -448,6 +487,11 @@ export class PortalMeService {
       result.tenantName,
       { oldStartsAt: result.oldStartsAt.toISOString() },
     );
+
+    await this.reminders.scheduleForBooking(tenantId, result.booking);
+
+    // Google Calendar — přesuň událost na nový čas.
+    void this.calendars.bookingRescheduled(tenantId, result.booking);
 
     await this.emitBookingEvent('booking_rescheduled', tenantId, result.booking, dto.reason);
 
@@ -509,6 +553,19 @@ export class PortalMeService {
             .limit(1)
         : [null];
 
+      if (!booking.customerEmail) {
+        await this.reminders.smsInsteadOfEmail({
+          tenantId,
+          bookingId: booking.id,
+          phone: booking.customerPhone,
+          templateCode,
+          tenantName,
+          serviceName: svc?.name ?? '',
+          startsAt: booking.startsAt,
+          referenceCode: booking.referenceCode,
+        });
+        return;
+      }
       await this.email.enqueue({
         tenantId,
         templateCode,

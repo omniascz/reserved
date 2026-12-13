@@ -10,6 +10,7 @@
 //   - employee: nevidi platby (jen rezervace)
 //   - customer: vidi jen svoje platby (pres portal — Faze B)
 
+import { isTrustedCustomer } from '../customers/trusted.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -28,6 +29,7 @@ import { PaymentsConfig } from './payments.config.js';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { generateSpaydString } from './qr-generator.js';
 import { PaymentProviderRegistry } from './providers/provider.registry.js';
+import { SavedCardsService } from './saved-cards.service.js';
 import type { WebhookEvent } from './providers/payment-provider.interface.js';
 import type {
   ListPaymentsQueryDto,
@@ -94,6 +96,7 @@ export class PaymentsService {
     private readonly subscriptions: SubscriptionsService,
     @Inject(EmailService) private readonly email: EmailService,
     @Inject(PaymentsConfig) private readonly paymentsConfig: PaymentsConfig,
+    @Inject(SavedCardsService) private readonly savedCards: SavedCardsService,
   ) {}
 
   /**
@@ -123,6 +126,25 @@ export class PaymentsService {
    * dárkového voucheru apod.). NEPOUŽÍVAT pro admin platby (tam je createCheckout
    * s kontrolou role).
    */
+  /** První zapnutá online platební metoda salonu (ČR primárně GoPay), nebo null. */
+  async firstOnlineMethod(
+    tenantId: string,
+  ): Promise<'gopay' | 'comgate' | 'stripe' | 'thepay' | 'payu' | 'gpwebpay' | 'mock' | null> {
+    const methods = await this.dbService.withRlsContext({ tenantId, role: 'service' }, (tx) =>
+      tx
+        .select({ methodType: schema.paymentMethods.methodType })
+        .from(schema.paymentMethods)
+        .where(
+          and(
+            eq(schema.paymentMethods.tenantId, tenantId),
+            eq(schema.paymentMethods.isEnabled, true),
+          ),
+        ),
+    );
+    const order = ['gopay', 'comgate', 'stripe', 'thepay', 'payu', 'gpwebpay', 'mock'] as const;
+    return order.find((m) => methods.some((x) => x.methodType === m)) ?? null;
+  }
+
   async createCheckoutSystem(input: {
     tenantId: string;
     methodType: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
@@ -130,6 +152,8 @@ export class PaymentsService {
     currency: string;
     description: string;
     customerEmail?: string;
+    customerId?: string;
+    bookingId?: string;
     successUrl: string;
     cancelUrl: string;
   }): Promise<{ paymentId: string; checkoutUrl: string }> {
@@ -286,10 +310,12 @@ export class PaymentsService {
 
   /**
    * Strhne storno/no-show poplatek za rezervaci přes napojenou bránu.
-   * Najde aktivní payment_connection tenanta a vytvoří na poplatek checkout
-   * (pending platba + odkaz k úhradě). Bez napojené brány vrací charged:false.
-   * Pozn.: bez uložené karty (off-session) zatím generujeme odkaz k zaplacení,
-   * ne tichý strh — reálné off-session účtování doplní saved-card tokenizace.
+   *
+   * 1. Má-li zákazník uloženou kartu (Stripe), strhne poplatek rovnou z ní
+   *    (off-session, viz SavedCardsService) → method 'saved_card'.
+   * 2. Jinak — nebo když banka strh zamítne / chce 3-D Secure — vytvoří na
+   *    poplatek checkout (pending platba + odkaz k úhradě) → method 'checkout_link'.
+   * Bez napojené brány vrací charged:false.
    */
   async chargeStornoFee(input: {
     tenantId: string;
@@ -297,13 +323,28 @@ export class PaymentsService {
     feeHellers: number;
     reason?: string | null;
   }): Promise<
-    | { charged: false; reason: 'zero_fee' | 'booking_not_found' | 'payments_not_connected' }
+    | {
+        charged: false;
+        reason: 'zero_fee' | 'booking_not_found' | 'payments_not_connected' | 'trusted_customer';
+      }
     | {
         charged: true;
+        method: 'saved_card';
+        paymentId: string;
+        provider: 'stripe';
+        feeHellers: number;
+        cardLast4: string | null;
+        alreadyCharged: boolean;
+      }
+    | {
+        charged: true;
+        method: 'checkout_link';
         paymentId: string;
         checkoutUrl: string;
         provider: string;
         feeHellers: number;
+        /** Proč neprošel strh z uložené karty (když ho zákazník má). */
+        savedCardError?: { code: string; message: string };
       }
   > {
     if (!input.feeHellers || input.feeHellers <= 0) {
@@ -328,11 +369,39 @@ export class PaymentsService {
           ),
         )
         .limit(1);
-      return b;
+      return b && { ...b, trusted: await isTrustedCustomer(tx, b.customerId) };
     });
     if (!booking) return { charged: false, reason: 'booking_not_found' };
+    if (booking.trusted) return { charged: false, reason: 'trusted_customer' };
 
-    // Najdi aktivní napojenou bránu (chargesEnabled).
+    // 1. Uložená karta (Stripe) — strh bez účasti zákazníka.
+    let savedCardError: { code: string; message: string } | undefined;
+    if (booking.customerId) {
+      const fee = await this.savedCards.chargeFee({
+        tenantId: input.tenantId,
+        bookingId: booking.id,
+        customerId: booking.customerId,
+        amountHellers: input.feeHellers,
+        currency: booking.currency,
+        description: `Storno/no-show poplatek — rezervace ${booking.referenceCode}`,
+      });
+      if (fee.charged) {
+        return {
+          charged: true,
+          method: 'saved_card',
+          paymentId: fee.paymentId,
+          provider: 'stripe',
+          feeHellers: input.feeHellers,
+          cardLast4: fee.card.last4,
+          alreadyCharged: fee.alreadyCharged,
+        };
+      }
+      if (fee.reason === 'card_failed') {
+        savedCardError = { code: fee.failureCode, message: fee.failureMessage };
+      }
+    }
+
+    // 2. Odkaz k úhradě. Najdi aktivní napojenou bránu (chargesEnabled).
     const provider = await this.dbService.withRlsContext(ctx, async (tx) => {
       const [c] = await tx
         .select({ provider: schema.paymentConnections.provider })
@@ -365,7 +434,7 @@ export class PaymentsService {
       currency: booking.currency,
       description: `Storno/no-show poplatek — rezervace ${booking.referenceCode}`,
       customerId: booking.customerId ?? undefined,
-      customerEmail: booking.customerEmail,
+      customerEmail: booking.customerEmail ?? undefined,
       bookingId: booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,
@@ -373,10 +442,12 @@ export class PaymentsService {
 
     return {
       charged: true,
+      method: 'checkout_link',
       paymentId: checkout.paymentId,
       checkoutUrl: checkout.checkoutUrl,
       provider,
       feeHellers: input.feeHellers,
+      ...(savedCardError && { savedCardError }),
     };
   }
 
@@ -424,6 +495,23 @@ export class PaymentsService {
           message: err instanceof Error ? err.message : 'Webhook verification failed.',
         },
       });
+    }
+
+    // 2a. Uložení karty (Checkout v režimu „setup") — není to platba.
+    if (providerType === 'stripe' && event.stripeEventType === 'checkout.session.completed') {
+      const session = (
+        event.rawPayload as {
+          data?: { object?: { id?: string; mode?: string; metadata?: Record<string, string> } };
+        }
+      ).data?.object;
+      if (session?.mode === 'setup' && session.id) {
+        const saved = await this.savedCards.handleSetupCompleted(
+          tenantId,
+          session.id,
+          session.metadata ?? {},
+        );
+        return { paymentId: null, status: saved.saved ? 'card_saved' : 'ignored' };
+      }
     }
 
     // 2b. Subscription eventy delegujeme do SubscriptionsService (sprint 3.3 fáze A3).

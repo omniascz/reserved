@@ -1,3 +1,4 @@
+import { RolePermissionsInterceptor } from '../permissions/role-permissions.interceptor.js';
 import {
   Body,
   Controller,
@@ -10,12 +11,20 @@ import {
   Patch,
   Post,
   Query,
+  UseInterceptors,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
 import { CustomersService } from './customers.service.js';
 import { NoShowRiskService } from './no-show-risk.service.js';
+import { CustomerIoService } from './customer-io.service.js';
+import {
+  ImportCustomersSchema,
+  MergeCustomersSchema,
+  type ImportCustomersDto,
+  type MergeCustomersDto,
+} from './dto/customer-io.dto.js';
 import {
   CreateCustomerNoteSchema,
   CreateCustomerTagSchema,
@@ -26,11 +35,42 @@ import {
 } from './dto/customer.dto.js';
 
 @Controller('admin/customers')
+@UseInterceptors(RolePermissionsInterceptor)
 export class CustomersController {
   constructor(
     @Inject(CustomersService) private readonly svc: CustomersService,
     @Inject(NoShowRiskService) private readonly riskSvc: NoShowRiskService,
+    @Inject(CustomerIoService) private readonly io: CustomerIoService,
   ) {}
+
+  /** Import zákazníků (řádky z CSV, sloupce namapované v prohlížeči). */
+  @Post('import')
+  @HttpCode(200)
+  async importCustomers(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(ImportCustomersSchema)) dto: ImportCustomersDto,
+  ) {
+    return { data: await this.io.importRows(user.tenantId, user.sub, user.role, dto) };
+  }
+
+  /** Všichni zákazníci pro export do tabulky (CSV skládá prohlížeč). */
+  @Get('export')
+  async exportCustomers(@CurrentUser() user: AccessTokenPayload) {
+    return { data: await this.io.exportAll(user.tenantId, user.sub, user.role) };
+  }
+
+  /** Sloučí duplicitní kartu `duplicateId` do karty `:id`. */
+  @Post(':id/merge')
+  @HttpCode(200)
+  async merge(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(MergeCustomersSchema)) dto: MergeCustomersDto,
+  ) {
+    return {
+      data: await this.io.merge(user.tenantId, user.sub, user.role, id, dto.duplicateId),
+    };
+  }
 
   @Get()
   async list(

@@ -1,6 +1,8 @@
 // API klient pro Reserved public endpointy.
 // Žádný auth — tenant identifikován slug-em v URL.
 
+import { notifyBookingSuccess } from './host-events';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4010/api/v1';
 
 export interface ApiError {
@@ -53,6 +55,21 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+// ─── Sdílená provozovna (pronájem křesla) ────────────────────────────
+
+export interface SharedLocationView {
+  name: string;
+  address: string | null;
+  businesses: Array<{ name: string; slug: string }>;
+}
+
+export async function getSharedLocation(code: string): Promise<SharedLocationView> {
+  const { data } = await fetchApi<{ data: SharedLocationView }>(
+    `/public-location/${encodeURIComponent(code)}`,
+  );
+  return data;
 }
 
 // ─── Tenant info ──────────────────────────────────────────────────────
@@ -109,6 +126,14 @@ export interface PublicService {
   color: string | null;
   imageUrl: string | null;
   capacity: number;
+  /** Zobrazení ceny: pevná / „od“ / zdarma. */
+  priceType?: 'fixed' | 'from' | 'free';
+  /** Volitelné doplňky (prodlouží termín a přičtou cenu). */
+  addons?: { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[];
+  /** Varianty služby (vlastní délka a cena); je-li jich víc než 0, jedna se musí vybrat. */
+  variants?: { id: string; name: string; durationMinutes: number; priceHellers: number }[];
+  /** Výjezd ke klientovi (null = v salonu). */
+  mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
 }
 
 export async function listServices(slug: string): Promise<PublicService[]> {
@@ -127,7 +152,21 @@ export interface PublicEmployee {
   bio: string | null;
   avatarUrl: string | null;
   color: string | null;
+  /** Průměr zveřejněných recenzí (null = zatím bez hodnocení). */
+  rating?: { average: number; count: number } | null;
 }
+
+/** Volba „kdokoli volný“ ve widgetu — konkrétního pracovníka určí až výběr času. */
+export const ANY_EMPLOYEE: PublicEmployee = {
+  id: 'any',
+  firstName: '',
+  lastName: '',
+  displayName: null,
+  title: null,
+  bio: null,
+  avatarUrl: null,
+  color: null,
+};
 
 export async function listEmployees(slug: string, branchId?: string): Promise<PublicEmployee[]> {
   const qs = branchId ? `?branchId=${branchId}` : '';
@@ -170,15 +209,26 @@ export async function getAvailableDays(
   return data;
 }
 
+// shortcut: zvolená varianta jede v seznamu doplňků jako „v:<id>“ (BookingFlow a
+// DateTimeStep se nemusely měnit); oddělí se až tady před voláním API.
+export function splitExtras(ids: string[]): { addonIds: string[]; variantId: string | null } {
+  const v = ids.find((x) => x.startsWith('v:'));
+  return { addonIds: ids.filter((x) => !x.startsWith('v:')), variantId: v ? v.slice(2) : null };
+}
+
 export async function getAvailability(
   slug: string,
   serviceId: string,
   date: string,
   employeeId?: string,
   signal?: AbortSignal,
+  addonIds: string[] = [],
 ): Promise<AvailabilityForEmployee[]> {
   const params = new URLSearchParams({ serviceId, date });
   if (employeeId) params.append('employeeId', employeeId);
+  const extras = splitExtras(addonIds);
+  if (extras.addonIds.length) params.append('addonIds', extras.addonIds.join(','));
+  if (extras.variantId) params.append('variantId', extras.variantId);
   const { data } = await fetchApi<{ data: AvailabilityForEmployee[] }>(
     `/public/${slug}/availability?${params.toString()}`,
     { signal },
@@ -194,15 +244,17 @@ export interface HoldResult {
   startsAt: string;
   endsAt: string;
   expiresAt: string;
+  /** Cena u zvoleného zaměstnance (může se lišit od ceny služby). */
+  priceHellers?: number;
 }
 
 export async function createHold(
   slug: string,
-  input: { serviceId: string; employeeId: string; startsAt: string },
+  input: { serviceId: string; employeeId: string; startsAt: string; addonIds?: string[] },
 ): Promise<HoldResult> {
   const { data } = await fetchApi<{ data: HoldResult }>(`/public/${slug}/holds`, {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, ...splitExtras(input.addonIds ?? []) }),
   });
   return data;
 }
@@ -215,6 +267,29 @@ export interface BookingConfirmation {
   startsAt: string;
   endsAt: string;
   status: string;
+  /** Pro měření konverzí (starší API je nevrací). */
+  serviceId?: string | null;
+  priceHellers?: number | null;
+  currency?: string | null;
+  /** Záloha k zaplacení online (null = bez zálohy / salon nemá online platby). */
+  deposit?: { depositHellers: number; checkoutUrl: string } | null;
+  /** Doplní widget (e-mail z kontaktního kroku) — pro vstupní dotazník. */
+  customerEmail?: string;
+}
+
+function reportSuccess(kind: 'appointment' | 'class', b: BookingConfirmation): void {
+  notifyBookingSuccess({
+    version: 1,
+    kind,
+    bookingId: b.id,
+    referenceCode: b.referenceCode,
+    serviceId: b.serviceId ?? null,
+    startsAt: b.startsAt,
+    endsAt: b.endsAt,
+    status: b.status,
+    priceHellers: b.priceHellers ?? null,
+    currency: b.currency ?? null,
+  });
 }
 
 export async function confirmBooking(
@@ -222,15 +297,28 @@ export async function confirmBooking(
   input: {
     sessionToken: string;
     customerName: string;
-    customerEmail: string;
+    /** null = jen telefon. */
+    customerEmail: string | null;
     customerPhone?: string | null;
     customerNote?: string | null;
+    /** Souhlas s novinkami a nabídkami (nezaškrtnuto = nic se nemění). */
+    marketingOptIn?: boolean;
+    /** Slevový kód (ověřený přes getPriceQuote). */
+    promoCode?: string | null;
+    /** Rezervace pro člena rodiny / kamaráda. */
+    forPerson?: {
+      name: string;
+      relation: 'child' | 'partner' | 'parent' | 'friend' | 'other';
+    } | null;
+    /** Adresa klienta u služby s výjezdem. */
+    visitAddress?: string | null;
   },
 ): Promise<BookingConfirmation> {
   const { data } = await fetchApi<{ data: BookingConfirmation }>(`/public/${slug}/bookings`, {
     method: 'POST',
     body: JSON.stringify(input),
   });
+  reportSuccess('appointment', data);
   return data;
 }
 
@@ -278,6 +366,7 @@ export async function joinClassSession(
     `/public/${slug}/class-sessions/${sessionId}/join`,
     { method: 'POST', body: JSON.stringify(input) },
   );
+  reportSuccess('class', data);
   return data;
 }
 
@@ -325,4 +414,120 @@ export async function joinClassWaitlist(
     { method: 'POST', body: JSON.stringify(input) },
   );
   return data;
+}
+
+export async function joinWaitlist(
+  slug: string,
+  input: {
+    serviceId: string;
+    employeeId: string | null;
+    desiredDate: string;
+    customerName: string;
+    customerEmail: string | null;
+    customerPhone: string | null;
+  },
+): Promise<{ id: string }> {
+  const { data } = await fetchApi<{ data: { id: string } }>(`/public/${slug}/waitlist`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export interface PriceQuote {
+  codeValid: boolean | null;
+  /** Příplatek za termín (prémiové hodiny). */
+  surcharge: { label: string; surchargeHellers: number } | null;
+  discount: {
+    kind: 'promo' | 'last_minute' | 'early_bird' | 'time_discount';
+    label: string;
+    discountHellers: number;
+  } | null;
+  /** Nejnižší cena za posledních 30 dní (jen když je sleva). */
+  lowest30dHellers: number | null;
+  finalPriceHellers: number;
+}
+
+/** Náhled ceny se slevou (kód / last-minute / early bird); závazně počítá API při potvrzení. */
+export async function getPriceQuote(
+  slug: string,
+  input: {
+    serviceId: string;
+    startsAt: string;
+    priceHellers: number;
+    code?: string;
+    variantId?: string | null;
+  },
+): Promise<PriceQuote> {
+  const q = new URLSearchParams({
+    serviceId: input.serviceId,
+    startsAt: input.startsAt,
+    priceHellers: String(input.priceHellers),
+    ...(input.code ? { code: input.code } : {}),
+    ...(input.variantId ? { variantId: input.variantId } : {}),
+  });
+  const { data } = await fetchApi<{ data: PriceQuote }>(`/public/${slug}/pricing/quote?${q}`);
+  return data;
+}
+
+/** Online nákup dárkového poukazu → odkaz na platební bránu. */
+export async function purchaseVoucher(
+  slug: string,
+  input: {
+    valueHellers: number;
+    recipientName: string | null;
+    recipientEmail: string | null;
+    purchaserEmail: string;
+  },
+): Promise<{ code: string; checkoutUrl: string }> {
+  const { data } = await fetchApi<{ data: { code: string; checkoutUrl: string } }>(
+    `/public/${slug}/vouchers/purchase`,
+    { method: 'POST', body: JSON.stringify({ ...input, currency: 'CZK' }) },
+  );
+  return data;
+}
+
+/** Uplatní doporučovací kód (REF-…) po první rezervaci nového zákazníka. */
+export async function redeemReferral(
+  slug: string,
+  code: string,
+  refereeEmail: string,
+): Promise<void> {
+  await fetchApi(`/public/${slug}/referral/redeem`, {
+    method: 'POST',
+    body: JSON.stringify({ code, refereeEmail }),
+  });
+}
+
+export interface IntakeFormField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'select' | 'checkbox' | 'date' | 'signature';
+  required: boolean;
+  options?: string[];
+}
+export interface PublicIntakeForm {
+  id: string;
+  name: string;
+  description: string | null;
+  serviceId: string | null;
+  fields: IntakeFormField[];
+}
+
+export async function getIntakeForms(slug: string, serviceId: string): Promise<PublicIntakeForm[]> {
+  const { data } = await fetchApi<{ data: PublicIntakeForm[] }>(
+    `/public/${slug}/intake-forms?serviceId=${encodeURIComponent(serviceId)}`,
+  );
+  return data;
+}
+
+export async function submitIntakeForm(
+  slug: string,
+  formId: string,
+  input: { bookingId: string; customerEmail: string; answers: Record<string, string | boolean> },
+): Promise<void> {
+  await fetchApi(`/public/${slug}/intake-forms/${formId}/submit`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }

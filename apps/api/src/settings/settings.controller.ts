@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Inject, Patch } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Patch, Put } from '@nestjs/common';
+import { EDITABLE_TEMPLATES } from '../email/templates.js';
 import { z } from 'zod';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
@@ -10,6 +11,7 @@ import {
   MeetingSettingsSchema,
   NotificationSettingsSchema,
   PaymentSettingsSchema,
+  RolePermissionsSchema,
 } from './settings.types.js';
 import { CancellationPolicySchema } from './cancellation-policy.js';
 
@@ -19,6 +21,15 @@ const PartialLoyaltySchema = LoyaltySettingsSchema.partial();
 const PartialMeetingSchema = MeetingSettingsSchema.partial();
 const PartialCancellationSchema = CancellationPolicySchema.partial();
 const PartialPaymentsSchema = PaymentSettingsSchema.partial();
+const MessageTemplateSchema = z.object({
+  template: z
+    .object({
+      subject: z.string().trim().min(1).max(300),
+      body: z.string().trim().min(1).max(10_000),
+    })
+    .nullable(),
+});
+const TemplateCodeSchema = z.enum(EDITABLE_TEMPLATES);
 
 @Controller('admin/settings')
 export class SettingsController {
@@ -39,6 +50,29 @@ export class SettingsController {
     return { data };
   }
 
+  @Get('message-templates')
+  async getMessageTemplates(@CurrentUser() user: AccessTokenPayload) {
+    return { data: await this.svc.getMessageTemplates(user.tenantId, user.sub, user.role) };
+  }
+
+  @Put('message-templates/:code')
+  async setMessageTemplate(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('code', new ZodValidationPipe(TemplateCodeSchema))
+    code: z.infer<typeof TemplateCodeSchema>,
+    @Body(new ZodValidationPipe(MessageTemplateSchema)) dto: z.infer<typeof MessageTemplateSchema>,
+  ) {
+    return {
+      data: await this.svc.setMessageTemplate(
+        user.tenantId,
+        user.sub,
+        user.role,
+        code,
+        dto.template,
+      ),
+    };
+  }
+
   @Get('notifications')
   async getNotifications(@CurrentUser() user: AccessTokenPayload) {
     const data = await this.svc.getNotificationSettings(user.tenantId, user.sub, user.role);
@@ -53,6 +87,21 @@ export class SettingsController {
   ) {
     const data = await this.svc.updateNotificationSettings(user.tenantId, user.sub, user.role, dto);
     return { data };
+  }
+
+  @Get('permissions')
+  async getPermissions(@CurrentUser() user: AccessTokenPayload) {
+    return { data: await this.svc.getRolePermissions(user.tenantId, user.sub, user.role) };
+  }
+
+  @Put('permissions')
+  async updatePermissions(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(RolePermissionsSchema)) dto: z.infer<typeof RolePermissionsSchema>,
+  ) {
+    return {
+      data: await this.svc.updateRolePermissions(user.tenantId, user.sub, user.role, dto),
+    };
   }
 
   @Get('loyalty')

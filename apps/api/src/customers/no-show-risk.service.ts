@@ -37,7 +37,8 @@ export interface NoShowRisk {
 
 const HISTORY_WINDOW = 10;
 
-const VIEW_ROLES: AppRole[] = ['owner', 'manager', 'employee', 'receptionist'];
+// 'service' = systémový tok (záloha u veřejné rezervace).
+const VIEW_ROLES: AppRole[] = ['owner', 'manager', 'employee', 'receptionist', 'service'];
 
 @Injectable()
 export class NoShowRiskService {

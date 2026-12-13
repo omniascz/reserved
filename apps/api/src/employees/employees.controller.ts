@@ -16,9 +16,11 @@ import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../auth/zod-validation.pipe.js';
 import {
   CreateEmployeeSchema,
+  ScheduleOverrideSchema,
   SetWorkingHoursSchema,
   UpdateEmployeeSchema,
   type CreateEmployeeDto,
+  type ScheduleOverrideDto,
   type SetWorkingHoursDto,
   type UpdateEmployeeDto,
 } from './dto/employee.dto.js';
@@ -76,6 +78,34 @@ export class EmployeesController {
   ) {
     const data = await this.svc.getSchedule(user.tenantId, user.sub, user.role, id);
     return { data };
+  }
+
+  @Get(':id/schedule-overrides')
+  async listOverrides(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const data = await this.svc.listOverrides(user.tenantId, user.sub, user.role, id);
+    return { data };
+  }
+
+  @Post(':id/schedule-overrides')
+  async upsertOverride(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ScheduleOverrideSchema)) dto: ScheduleOverrideDto,
+  ) {
+    const data = await this.svc.upsertOverride(user.tenantId, user.sub, user.role, id, dto);
+    return { data };
+  }
+
+  @Delete(':id/schedule-overrides/:overrideId')
+  @HttpCode(204)
+  async deleteOverride(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('overrideId', ParseUUIDPipe) overrideId: string,
+  ) {
+    await this.svc.deleteOverride(user.tenantId, user.sub, user.role, overrideId);
   }
 
   @Put(':id/schedule')

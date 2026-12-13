@@ -345,7 +345,7 @@ export default function PassDetailPage({ params }: { params: { id: string } }) {
         )}
 
         {(topUp || extend || suspendForm) && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
               <h3 className="text-lg font-bold mb-4">
                 {topUp && (type === 'time' ? 'Dobít použití' : 'Dobít zůstatek')}

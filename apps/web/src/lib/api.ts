@@ -84,6 +84,7 @@ export async function login(
   tenantSlug: string,
   email: string,
   password: string,
+  totpCode?: string,
 ): Promise<{ accessToken: string; refreshToken: string }> {
   const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
@@ -91,7 +92,7 @@ export async function login(
       'Content-Type': 'application/json',
       'X-Tenant-ID': tenantSlug,
     },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(totpCode ? { email, password, totpCode } : { email, password }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -104,6 +105,98 @@ export async function login(
   return res.json();
 }
 
+/** Pošle odkaz pro nové heslo (odpověď je vždy stejná). */
+export async function requestPasswordReset(tenantSlug: string, email: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/password-reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Tenant-ID': tenantSlug },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new AdminApiError(
+      res.status,
+      body?.error?.code ?? 'RESET_FAILED',
+      body?.error?.message ?? 'Odeslání se nepovedlo.',
+    );
+  }
+}
+
+/** Nastaví heslo z odkazu (obnova hesla i přijetí pozvánky). */
+export async function setPasswordWithToken(token: string, password: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/auth/password-set`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, password }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      body?.error?.code ?? 'SET_PASSWORD_FAILED',
+      body?.error?.message ?? 'Heslo se nepodařilo nastavit.',
+    );
+  }
+  return body.data.email as string;
+}
+
+// ─── Účty týmu ────────────────────────────────────────────────────────
+
+export type TeamRole = 'manager' | 'employee' | 'receptionist';
+
+export interface TeamUser {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: 'owner' | TeamRole;
+  isActive: boolean;
+  invitePending: boolean;
+  lastLoginAt: string | null;
+  employeeId: string | null;
+}
+
+export async function getMe(): Promise<{ id: string; role: string; employeeId: string | null }> {
+  const { data } = await fetchApi<{
+    data: { id: string; role: string; employeeId: string | null };
+  }>('/admin/users/me');
+  return data;
+}
+
+export async function listTeamUsers(): Promise<TeamUser[]> {
+  const { data } = await fetchApi<{ data: TeamUser[] }>('/admin/users');
+  return data;
+}
+
+export async function inviteTeamUser(input: {
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: TeamRole;
+  employeeId?: string | null;
+}): Promise<TeamUser> {
+  const { data } = await fetchApi<{ data: TeamUser }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function resendTeamInvite(id: string): Promise<void> {
+  await fetchApi(`/admin/users/${id}/resend-invite`, { method: 'POST' });
+}
+
+export async function updateTeamUser(
+  id: string,
+  input: { role?: TeamRole; isActive?: boolean; employeeId?: string | null },
+): Promise<TeamUser> {
+  const { data } = await fetchApi<{ data: TeamUser }>(`/admin/users/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
 // ─── Bookings ─────────────────────────────────────────────────────────
 
 export interface AdminBooking {
@@ -112,8 +205,10 @@ export interface AdminBooking {
   branchId: string;
   serviceId: string;
   employeeId: string | null;
+  customerId: string | null;
   customerName: string;
-  customerEmail: string;
+  /** null = zákazník zadal jen telefon. */
+  customerEmail: string | null;
   customerPhone: string | null;
   startsAt: string;
   endsAt: string;
@@ -124,6 +219,9 @@ export interface AdminBooking {
   currency: string;
   customerNote: string | null;
   internalNote: string | null;
+  metadata?: Record<string, unknown> | null;
+  cancelledReason?: string | null;
+  seriesId: string | null;
   referenceCode: string;
   onlineMeetingUrl: string | null;
   createdAt: string;
@@ -147,12 +245,38 @@ export async function rescheduleBooking(
   id: string,
   newStartsAt: string,
   newEmployeeId?: string,
+  opts: { newDurationMinutes?: number; notifyCustomer?: boolean } = {},
 ): Promise<AdminBooking> {
-  const body: Record<string, unknown> = { newStartsAt, notifyCustomer: true };
+  const body: Record<string, unknown> = {
+    newStartsAt,
+    notifyCustomer: opts.notifyCustomer ?? true,
+  };
   if (newEmployeeId) body.newEmployeeId = newEmployeeId;
+  if (opts.newDurationMinutes) body.newDurationMinutes = opts.newDurationMinutes;
   const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/reschedule`, {
     method: 'POST',
     body: JSON.stringify(body),
+  });
+  return data;
+}
+
+/** Ruční rezervace z administrace (zákazník volá / přijde osobně). */
+export async function createAdminBooking(input: {
+  serviceId: string;
+  employeeId: string;
+  startsAt: string;
+  durationMinutes?: number;
+  customerName: string;
+  customerEmail: string | null;
+  customerPhone?: string | null;
+  internalNote?: string | null;
+  skipEmail?: boolean;
+  walkIn?: boolean;
+  priceHellers?: number;
+}): Promise<AdminBooking> {
+  const { data } = await fetchApi<{ data: AdminBooking }>('/admin/bookings', {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
   return data;
 }
@@ -169,6 +293,40 @@ export async function markBookingNoShow(id: string): Promise<AdminBooking> {
   const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/mark-no-show`, {
     method: 'POST',
   });
+  return data;
+}
+
+export async function sendPayLink(
+  bookingId: string,
+  channels: Array<'email' | 'sms'>,
+): Promise<{ amountHellers: number; checkoutUrl: string; sentTo: Array<'email' | 'sms'> }> {
+  const { data } = await fetchApi<{
+    data: { amountHellers: number; checkoutUrl: string; sentTo: Array<'email' | 'sms'> };
+  }>(`/admin/payments/pay-link`, { method: 'POST', body: JSON.stringify({ bookingId, channels }) });
+  return data;
+}
+
+export async function approveBooking(id: string): Promise<AdminBooking> {
+  const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/approve`, {
+    method: 'POST',
+  });
+  return data;
+}
+
+/** Hromadná rezervace 2–10 lidí (každý u svého holiče, stejný čas a služba). */
+export async function createGroupBooking(input: {
+  serviceId: string;
+  startsAt: string;
+  organizerName: string;
+  organizerEmail: string | null;
+  organizerPhone: string | null;
+  people: Array<{ name: string; employeeId: string }>;
+  note: string | null;
+}): Promise<{ groupId: string; bookings: AdminBooking[] }> {
+  const { data } = await fetchApi<{ data: { groupId: string; bookings: AdminBooking[] } }>(
+    `/admin/bookings/group`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
   return data;
 }
 
@@ -224,6 +382,12 @@ export interface AdminServiceFull extends AdminService {
   sortOrder: number;
   isActive: boolean;
   createdAt: string;
+  metadata?: {
+    priceType?: 'fixed' | 'from' | 'free';
+    bookingWindow?: { days: number[]; from: string; to: string };
+    variants?: ServiceVariant[] | null;
+    mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
+  } | null;
 }
 
 // ─── Archetypy služeb (sprint 10.1) ───────────────────────────────────
@@ -262,6 +426,14 @@ export async function listServiceCategories(): Promise<AdminServiceCategory[]> {
   return data;
 }
 
+/** Varianta služby (např. krátké / dlouhé vlasy) s vlastní délkou a cenou. */
+export interface ServiceVariant {
+  id: string;
+  name: string;
+  durationMinutes: number;
+  priceHellers: number;
+}
+
 export async function createService(input: {
   categoryId?: string | null;
   name: string;
@@ -278,6 +450,10 @@ export async function createService(input: {
   capacity?: number;
   archetype?: string | null;
   sortOrder?: number;
+  priceType?: 'fixed' | 'from' | 'free';
+  bookingWindow?: { days: number[]; from: string; to: string } | null;
+  variants?: Array<Omit<ServiceVariant, 'id'> & { id?: string }> | null;
+  mobile?: { enabled: boolean; travelFeeHellers: number; areaNote?: string | null } | null;
 }): Promise<AdminServiceFull> {
   const { data } = await fetchApi<{ data: AdminServiceFull }>(`/admin/services`, {
     method: 'POST',
@@ -348,6 +524,10 @@ export async function createEmployee(input: {
   isPublic?: boolean;
   acceptsOnlineBookings?: boolean;
   sortOrder?: number;
+  /** Služby, které zaměstnanec dělá — bez nich na něj nejde rezervovat. */
+  serviceIds?: string[];
+  /** Vlastní délka / cena služby u zaměstnance (null = podle služby). */
+  serviceTerms?: EmployeeServiceTerm[];
 }): Promise<AdminEmployeeFull> {
   const { data } = await fetchApi<{ data: AdminEmployeeFull }>(`/admin/employees`, {
     method: 'POST',
@@ -367,6 +547,86 @@ export async function updateEmployee(
   return data;
 }
 
+export interface EmployeeServiceTerm {
+  serviceId: string;
+  customDurationMinutes: number | null;
+  customPriceHellers: number | null;
+}
+
+/** Služby přiřazené zaměstnanci vč. vlastní délky / ceny (GET /admin/employees/:id). */
+export async function getEmployeeServices(id: string): Promise<EmployeeServiceTerm[]> {
+  const { data } = await fetchApi<{ data: { services: EmployeeServiceTerm[] } }>(
+    `/admin/employees/${id}`,
+  );
+  return data.services;
+}
+
+export interface WorkingHoursDay {
+  /** ISO den v týdnu: 1 = pondělí … 7 = neděle. */
+  dayOfWeek: number;
+  /** HH:MM */
+  startTime: string;
+  endTime: string;
+  breakStartTime?: string | null;
+  breakEndTime?: string | null;
+  /** 'all' každý týden, 'odd'/'even' jen liché/sudé týdny. */
+  weekParity?: 'all' | 'odd' | 'even';
+}
+
+export async function getEmployeeSchedule(id: string): Promise<WorkingHoursDay[]> {
+  const { data } = await fetchApi<{ data: WorkingHoursDay[] }>(`/admin/employees/${id}/schedule`);
+  // DB vrací čas jako HH:MM:SS
+  return data.map((d) => ({
+    dayOfWeek: d.dayOfWeek,
+    startTime: d.startTime.slice(0, 5),
+    endTime: d.endTime.slice(0, 5),
+    breakStartTime: d.breakStartTime?.slice(0, 5) ?? null,
+    breakEndTime: d.breakEndTime?.slice(0, 5) ?? null,
+    weekParity: d.weekParity ?? 'all',
+  }));
+}
+
+export interface ScheduleOverride {
+  id: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  note: string | null;
+}
+
+export async function listScheduleOverrides(employeeId: string): Promise<ScheduleOverride[]> {
+  const { data } = await fetchApi<{ data: ScheduleOverride[] }>(
+    `/admin/employees/${employeeId}/schedule-overrides`,
+  );
+  return data;
+}
+
+export async function saveScheduleOverride(
+  employeeId: string,
+  input: { date: string; startTime: string | null; endTime: string | null; note: string | null },
+): Promise<void> {
+  await fetchApi(`/admin/employees/${employeeId}/schedule-overrides`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteScheduleOverride(
+  employeeId: string,
+  overrideId: string,
+): Promise<void> {
+  await fetchApi(`/admin/employees/${employeeId}/schedule-overrides/${overrideId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function setEmployeeSchedule(id: string, schedule: WorkingHoursDay[]): Promise<void> {
+  await fetchApi(`/admin/employees/${id}/schedule`, {
+    method: 'PUT',
+    body: JSON.stringify({ schedule }),
+  });
+}
+
 export async function deleteEmployee(id: string): Promise<void> {
   await fetchApi(`/admin/employees/${id}`, { method: 'DELETE' });
 }
@@ -377,7 +637,7 @@ export interface AdminCustomer {
   id: string;
   firstName: string;
   lastName: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   customerType: string;
   createdAt: string;
@@ -415,7 +675,12 @@ export interface AdminCustomerDetail {
     marketingOptIn: boolean;
     country: string | null;
     metadata: Record<string, unknown>;
+    trusted: boolean;
+    relation: string | null;
   };
+  /** Rodina a přátelé: hlavní karta (u člena) a členové (u hlavního klienta). */
+  parent: { id: string; firstName: string; lastName: string } | null;
+  members: Array<{ id: string; firstName: string; lastName: string; relation: string | null }>;
   tags: AdminCustomerTag[];
   notes: AdminCustomerNote[];
   bookings: AdminCustomerBooking[];
@@ -557,7 +822,25 @@ export interface BookingRules {
   stornoLimitHours: number;
   presunLimitHours: number;
   slotIntervalMinutes: number;
+  dynamicDepositByRisk: boolean;
+  lastMinute: { hoursBefore: number; percent: number } | null;
+  earlyBird: { daysBefore: number; percent: number } | null;
+  timePriceRules: TimePriceRule[];
+  requireApproval: boolean;
   perDayRescheduleRules: Array<{ fromDay: string; toDay: string | null }>;
+}
+
+/** Příplatek nebo sleva v určité dny/hodiny (prémiové hodiny, šťastné hodiny, výprodej). */
+export interface TimePriceRule {
+  kind: 'surcharge' | 'discount';
+  name: string;
+  days: number[];
+  from: string;
+  to: string;
+  percent: number;
+  serviceIds: string[] | null;
+  dateFrom: string | null;
+  dateTo: string | null;
 }
 
 export async function getBookingRules(): Promise<BookingRules> {
@@ -1028,6 +1311,42 @@ export interface TopEmployeeRow {
 export async function getTopEmployees(filters: ReportFilters): Promise<TopEmployeeRow[]> {
   const qs = buildReportQuery(filters);
   const { data } = await fetchApi<{ data: TopEmployeeRow[] }>(`/admin/reports/top-employees?${qs}`);
+  return data;
+}
+
+export interface StaffPerformanceRow {
+  employeeId: string;
+  name: string;
+  email: string | null;
+  bookings: number;
+  completed: number;
+  noShow: number;
+  cancelled: number;
+  revenueHellers: number;
+  avgTicketHellers: number;
+  workedMinutes: number;
+  newClients: number;
+  returningClients: number;
+  rebookRate: number;
+  rating: number | null;
+  reviewCount: number;
+}
+
+export async function getStaffPerformance(filters: ReportFilters): Promise<StaffPerformanceRow[]> {
+  const { data } = await fetchApi<{ data: StaffPerformanceRow[] }>(
+    `/admin/reports/staff-performance?${buildReportQuery(filters)}`,
+  );
+  return data;
+}
+
+export async function sendStaffPerformance(
+  employeeId: string,
+  filters: ReportFilters,
+): Promise<{ sentTo: string }> {
+  const { data } = await fetchApi<{ data: { sentTo: string } }>(
+    `/admin/reports/staff-performance/${employeeId}/send?${buildReportQuery(filters)}`,
+    { method: 'POST' },
+  );
   return data;
 }
 
@@ -1834,6 +2153,7 @@ export const WEBHOOK_EVENT_TYPES = [
   'booking.created',
   'booking.confirmed',
   'booking.cancelled',
+  'booking.rescheduled',
   'booking.completed',
   'booking.no_show',
   'customer.created',
@@ -1994,6 +2314,10 @@ export interface NotificationSettings {
   reminderHoursBefore: number;
   primaryChannel: 'email' | 'sms';
   smsEnabled: boolean;
+  /** Narozeninové přání (jen zákazníkům se souhlasem s nabídkami). */
+  birthdayGreetings: boolean;
+  /** Pozvánka „čas na další návštěvu" N dní po poslední návštěvě; 0 = vypnuto. */
+  rebookReminderDays: number;
 }
 
 export async function getNotificationSettings(): Promise<NotificationSettings> {
@@ -2257,6 +2581,12 @@ export interface TenantTheme {
   fontFamily?: 'system' | 'serif' | 'sans';
   backgroundColor?: string;
   customCss?: string;
+}
+
+/** Veřejný název salonu (pro grafiku a letáky). */
+export async function getPublicTenantName(slug: string): Promise<string> {
+  const { data } = await fetchApi<{ data: { name: string } }>(`/public/${slug}`, undefined, false);
+  return data.name;
 }
 
 export async function getTheme(): Promise<TenantTheme> {
@@ -3175,4 +3505,1223 @@ export async function confirmEmailVerification(
     false,
   );
   return data;
+}
+
+// ─── Uložené karty zákazníka (P4 — strh storno / no-show poplatku) ─────
+
+export interface SavedCard {
+  id: string;
+  brand: string | null;
+  last4: string | null;
+  expMonth: number | null;
+  expYear: number | null;
+  createdAt: string;
+}
+
+export async function listCustomerCards(customerId: string): Promise<SavedCard[]> {
+  const { data } = await fetchApi<{ data: SavedCard[] }>(`/admin/customers/${customerId}/cards`);
+  return data;
+}
+
+/** Odkaz na stránku Stripe, kde si zákazník uloží kartu (volitelně ho pošle e-mailem). */
+export async function requestCustomerCard(
+  customerId: string,
+  sendEmail: boolean,
+): Promise<{ setupUrl: string; emailed: boolean }> {
+  const { data } = await fetchApi<{ data: { setupUrl: string; emailed: boolean } }>(
+    `/admin/customers/${customerId}/cards/setup`,
+    { method: 'POST', body: JSON.stringify({ sendEmail }) },
+  );
+  return data;
+}
+
+export async function removeCustomerCard(customerId: string, cardId: string): Promise<void> {
+  await fetchApi(`/admin/customers/${customerId}/cards/${cardId}`, { method: 'DELETE' });
+}
+
+// ─── Další kalendáře zaměstnanců (Outlook, CalDAV) ────────────────────
+
+export type CalendarProvider = 'outlook' | 'caldav';
+
+export interface AdminCalendarConnection {
+  id: string;
+  employeeId: string;
+  provider: CalendarProvider;
+  accountEmail: string | null;
+  calendarName: string | null;
+  isActive: boolean;
+  inboundSyncEnabled: boolean;
+  outboundEnabled: boolean;
+  lastInboundSyncAt: string | null;
+  lastSyncError: string | null;
+  consecutiveErrors: number;
+  subscriptionExpiresAt: string | null;
+  createdAt: string;
+}
+
+export async function listCalendarConnections(): Promise<AdminCalendarConnection[]> {
+  const { data } = await fetchApi<{ data: AdminCalendarConnection[] }>(
+    '/admin/integrations/calendars',
+  );
+  return data;
+}
+
+export async function startOutlookConnect(employeeId: string): Promise<{ authUrl: string }> {
+  const { data } = await fetchApi<{ data: { authUrl: string } }>(
+    `/admin/integrations/calendars/outlook/${employeeId}/start`,
+    { method: 'POST' },
+  );
+  return data;
+}
+
+export async function connectCaldav(input: {
+  employeeId: string;
+  serverUrl: string;
+  username: string;
+  password: string;
+  calendarUrl?: string;
+}): Promise<{ id: string; calendarName: string; calendars: Array<{ url: string; name: string }> }> {
+  const { data } = await fetchApi<{
+    data: { id: string; calendarName: string; calendars: Array<{ url: string; name: string }> };
+  }>('/admin/integrations/calendars/caldav', { method: 'POST', body: JSON.stringify(input) });
+  return data;
+}
+
+export async function updateCalendarConnection(
+  id: string,
+  patch: { inboundSyncEnabled?: boolean; outboundEnabled?: boolean; isActive?: boolean },
+): Promise<void> {
+  await fetchApi(`/admin/integrations/calendars/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function syncCalendarConnection(
+  id: string,
+): Promise<{ created: number; updated: number; deleted: number; skipped: number }> {
+  const { data } = await fetchApi<{
+    data: { created: number; updated: number; deleted: number; skipped: number };
+  }>(`/admin/integrations/calendars/${id}/sync`, { method: 'POST' });
+  return data;
+}
+
+export async function revokeCalendarConnection(id: string): Promise<void> {
+  await fetchApi(`/admin/integrations/calendars/${id}`, { method: 'DELETE' });
+}
+
+// ─── Věrnostní program (bod 19 plánu BARBER) ──────────────────────────
+
+export interface SharedLocation {
+  id: string;
+  code: string;
+  name: string;
+  address: string | null;
+  isHost: boolean;
+  inviteCode: string | null;
+  members: Array<{ tenantId: string; name: string; slug: string; joinedAt: string }>;
+}
+
+const sl = <T>(path: string, init?: RequestInit) =>
+  fetchApi<{ data: T }>(`/admin/shared-location${path}`, init).then((r) => r.data);
+
+export const sharedLocationApi = {
+  get: () => sl<SharedLocation | null>(''),
+  create: (b: { name: string; address: string | null }) =>
+    sl<SharedLocation>('', { method: 'POST', body: JSON.stringify(b) }),
+  join: (inviteCode: string) =>
+    sl<SharedLocation>('/join', { method: 'POST', body: JSON.stringify({ inviteCode }) }),
+  leave: () => sl<unknown>('/leave', { method: 'POST' }),
+  remove: (tenantId: string) => sl<unknown>(`/members/${tenantId}`, { method: 'DELETE' }),
+};
+
+export interface RolePermissionSet {
+  seeAllCalendars: boolean;
+  seeClientContacts: boolean;
+  manageBookings: boolean;
+  usePos: boolean;
+}
+export interface RolePermissions {
+  employee: RolePermissionSet;
+  receptionist: RolePermissionSet;
+}
+
+export async function getRolePermissions(): Promise<RolePermissions> {
+  const { data } = await fetchApi<{ data: RolePermissions }>('/admin/settings/permissions');
+  return data;
+}
+
+export async function updateRolePermissions(input: RolePermissions): Promise<RolePermissions> {
+  const { data } = await fetchApi<{ data: RolePermissions }>('/admin/settings/permissions', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export interface StampCardSettings {
+  enabled: boolean;
+  stampsRequired: number;
+  rewardPercent: number;
+  serviceIds: string[];
+}
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  pointsPerCompletedBooking: number;
+  stampCard: StampCardSettings | null;
+}
+
+export interface LoyaltyTier {
+  id: string;
+  name: string;
+  minPoints: number;
+  perk: string | null;
+  sortOrder: number;
+}
+
+export type LoyaltyRewardKind = 'discount_percent' | 'discount_amount' | 'free_item' | 'custom';
+
+export interface LoyaltyReward {
+  id: string;
+  name: string;
+  description: string | null;
+  pointsCost: number;
+  kind: LoyaltyRewardKind;
+  value: number;
+  isActive: boolean;
+}
+
+export interface LoyaltyTransaction {
+  id: string;
+  points: number;
+  type: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function getLoyaltySettings(): Promise<LoyaltySettings> {
+  const { data } = await fetchApi<{ data: LoyaltySettings }>('/admin/settings/loyalty');
+  return data;
+}
+
+export async function updateLoyaltySettings(
+  patch: Partial<LoyaltySettings>,
+): Promise<LoyaltySettings> {
+  const { data } = await fetchApi<{ data: LoyaltySettings }>('/admin/settings/loyalty', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return data;
+}
+
+export async function listLoyaltyTiers(): Promise<LoyaltyTier[]> {
+  const { data } = await fetchApi<{ data: LoyaltyTier[] }>('/admin/loyalty/tiers');
+  return data;
+}
+
+export async function createLoyaltyTier(input: {
+  name: string;
+  minPoints: number;
+  perk?: string | null;
+}): Promise<LoyaltyTier> {
+  const { data } = await fetchApi<{ data: LoyaltyTier }>('/admin/loyalty/tiers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function listLoyaltyRewards(activeOnly = false): Promise<LoyaltyReward[]> {
+  const { data } = await fetchApi<{ data: LoyaltyReward[] }>(
+    `/admin/loyalty/rewards${activeOnly ? '?activeOnly=true' : ''}`,
+  );
+  return data;
+}
+
+export async function createLoyaltyReward(input: {
+  name: string;
+  description?: string | null;
+  pointsCost: number;
+  kind: LoyaltyRewardKind;
+  value?: number;
+}): Promise<LoyaltyReward> {
+  const { data } = await fetchApi<{ data: LoyaltyReward }>('/admin/loyalty/rewards', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function getCustomerLoyalty(customerId: string): Promise<{
+  balance: number;
+  transactions: LoyaltyTransaction[];
+  stampCard: { stamps: number; required: number; rewardsIssued: number } | null;
+}> {
+  const { data } = await fetchApi<{
+    data: {
+      balance: number;
+      transactions: LoyaltyTransaction[];
+      stampCard: { stamps: number; required: number; rewardsIssued: number } | null;
+    };
+  }>(`/admin/customers/${customerId}/loyalty`);
+  return data;
+}
+
+export async function getCustomerLoyaltyTier(customerId: string): Promise<{
+  lifetimeEarned: number;
+  balance: number;
+  currentTier: LoyaltyTier | null;
+  nextTier: LoyaltyTier | null;
+  pointsToNext: number | null;
+}> {
+  const { data } = await fetchApi<{
+    data: {
+      lifetimeEarned: number;
+      balance: number;
+      currentTier: LoyaltyTier | null;
+      nextTier: LoyaltyTier | null;
+      pointsToNext: number | null;
+    };
+  }>(`/admin/customers/${customerId}/loyalty/tier`);
+  return data;
+}
+
+export async function adjustCustomerPoints(
+  customerId: string,
+  points: number,
+  note: string,
+): Promise<{ balance: number }> {
+  const { data } = await fetchApi<{ data: { balance: number } }>(
+    `/admin/customers/${customerId}/loyalty/adjust`,
+    { method: 'POST', body: JSON.stringify({ points, note }) },
+  );
+  return data;
+}
+
+export async function redeemCustomerReward(
+  customerId: string,
+  rewardId: string,
+): Promise<{ redemption: { code: string }; balanceAfter: number }> {
+  const { data } = await fetchApi<{
+    data: { redemption: { code: string }; balanceAfter: number };
+  }>(`/admin/customers/${customerId}/loyalty/redeem-reward`, {
+    method: 'POST',
+    body: JSON.stringify({ rewardId }),
+  });
+  return data;
+}
+
+// ─── Recenze ───────────────────────────────────────────────────────────
+
+export interface AdminReview {
+  id: string;
+  bookingId: string;
+  serviceId: string | null;
+  employeeId: string | null;
+  rating: number;
+  comment: string | null;
+  status: 'published' | 'pending' | 'hidden' | string;
+  createdAt: string;
+}
+
+export async function listReviews(): Promise<AdminReview[]> {
+  const { data } = await fetchApi<{ data: AdminReview[] }>('/admin/reviews');
+  return data;
+}
+
+export async function setReviewStatus(
+  id: string,
+  status: 'published' | 'hidden',
+): Promise<AdminReview> {
+  const { data } = await fetchApi<{ data: AdminReview }>(`/admin/reviews/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+  return data;
+}
+
+// ─── Dárkové poukazy ───────────────────────────────────────────────────
+
+export interface AdminVoucher {
+  id: string;
+  code: string;
+  initialValueHellers: number;
+  remainingValueHellers: number;
+  currency: string;
+  status: string;
+  recipientName: string | null;
+  recipientEmail: string | null;
+  validUntil: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function listVouchers(): Promise<AdminVoucher[]> {
+  const { data } = await fetchApi<{ data: AdminVoucher[] }>('/admin/vouchers');
+  return data;
+}
+
+export async function issueVoucher(input: {
+  valueHellers: number;
+  validUntilIso?: string | null;
+  recipientName?: string | null;
+  recipientEmail?: string | null;
+  note?: string | null;
+}): Promise<AdminVoucher> {
+  const { data } = await fetchApi<{ data: AdminVoucher }>('/admin/vouchers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function redeemVoucher(input: {
+  code: string;
+  amountHellers: number;
+  note?: string | null;
+}): Promise<{ remainingValueHellers: number; status: string }> {
+  const { data } = await fetchApi<{ data: { remainingValueHellers: number; status: string } }>(
+    '/admin/vouchers/redeem',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return data;
+}
+
+export async function cancelVoucher(id: string): Promise<void> {
+  await fetchApi(`/admin/vouchers/${id}/cancel`, { method: 'POST' });
+}
+
+// ─── Pokladna ──────────────────────────────────────────────────────────
+
+export type PosPaymentMethod = 'cash' | 'card_manual' | 'voucher' | 'qr_bank';
+
+export interface PosProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+  priceHellers: number;
+  vatRate: number;
+  tracksStock: boolean;
+  stock: number;
+  isActive: boolean;
+  minStock?: number | null;
+  costHellers?: number | null;
+  supplierId?: string | null;
+}
+
+// ─── Sklad (Booksy mezera 11) ─────────────────────────────────────────
+
+export interface Supplier {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  note: string | null;
+}
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  kind: 'receipt' | 'stocktake' | 'usage' | 'sale' | 'writeoff';
+  quantity: number;
+  stockAfter: number;
+  bookingId: string | null;
+  note: string | null;
+  createdAt: string;
+}
+export interface LowStockRow {
+  id: string;
+  name: string;
+  stock: number;
+  minStock: number;
+  supplierName: string | null;
+  supplierEmail: string | null;
+}
+
+const inv = <T>(path: string, init?: RequestInit) =>
+  fetchApi<{ data: T }>(`/admin/inventory${path}`, init).then((r) => r.data);
+const post = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
+  body: JSON.stringify(body),
+});
+
+export const inventoryApi = {
+  suppliers: () => inv<Supplier[]>('/suppliers'),
+  createSupplier: (s: Omit<Supplier, 'id'>) => inv<Supplier>('/suppliers', post(s)),
+  deleteSupplier: (id: string) => inv<unknown>(`/suppliers/${id}`, { method: 'DELETE' }),
+  receive: (b: {
+    supplierId: string | null;
+    note: string | null;
+    items: Array<{ productId: string; quantity: number; costHellers?: number | null }>;
+  }) => inv<unknown>('/receipts', post(b)),
+  stocktake: (b: { note: string | null; items: Array<{ productId: string; counted: number }> }) =>
+    inv<Array<{ productId: string; stock: number; difference: number }>>('/stocktakes', post(b)),
+  writeOff: (b: { productId: string; quantity: number; note: string }) =>
+    inv<unknown>('/writeoffs', post(b)),
+  movements: () => inv<StockMovement[]>('/movements'),
+  lowStock: () => inv<LowStockRow[]>('/low-stock'),
+  getUsage: (serviceId: string) =>
+    inv<Array<{ productId: string; productName: string; quantity: number }>>(
+      `/service-usage/${serviceId}`,
+    ),
+  setUsage: (serviceId: string, items: Array<{ productId: string; quantity: number }>) =>
+    inv<unknown>(`/service-usage/${serviceId}`, post({ items }, 'PUT')),
+};
+
+export interface PosSale {
+  id: string;
+  receiptNumber: string;
+  totalHellers: number;
+  paymentMethod: PosPaymentMethod;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface PosSaleItemInput {
+  itemType: 'product' | 'manual';
+  refId?: string | null;
+  name?: string | null;
+  quantity: number;
+  unitPriceHellers?: number;
+  vatRate?: number;
+}
+
+export async function listPosProducts(): Promise<PosProduct[]> {
+  const { data } = await fetchApi<{ data: PosProduct[] }>('/admin/pos/products');
+  return data;
+}
+
+export async function createPosProduct(input: {
+  name: string;
+  sku?: string | null;
+  priceHellers: number;
+  vatRate: number;
+  tracksStock: boolean;
+  stock: number;
+}): Promise<PosProduct> {
+  const { data } = await fetchApi<{ data: PosProduct }>('/admin/pos/products', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function updatePosProduct(
+  id: string,
+  patch: Partial<Omit<PosProduct, 'id'>>,
+): Promise<PosProduct> {
+  const { data } = await fetchApi<{ data: PosProduct }>(`/admin/pos/products/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return data;
+}
+
+export async function deletePosProduct(id: string): Promise<void> {
+  await fetchApi(`/admin/pos/products/${id}`, { method: 'DELETE' });
+}
+
+export async function createPosSale(input: {
+  paymentMethod: PosPaymentMethod;
+  note?: string | null;
+  items: PosSaleItemInput[];
+  bookingId?: string | null;
+  discountHellers?: number;
+  tipHellers?: number;
+  tipEmployeeId?: string | null;
+}): Promise<{ id: string; receiptNumber: string; totalHellers: number }> {
+  const { data } = await fetchApi<{
+    data: { id: string; receiptNumber: string; totalHellers: number };
+  }>('/admin/pos/sales', { method: 'POST', body: JSON.stringify(input) });
+  return data;
+}
+
+export async function listPosSales(range: { from?: string; to?: string }): Promise<PosSale[]> {
+  const params = new URLSearchParams();
+  if (range.from) params.append('from', range.from);
+  if (range.to) params.append('to', range.to);
+  const { data } = await fetchApi<{ data: PosSale[] }>(`/admin/pos/sales?${params.toString()}`);
+  return data;
+}
+
+export async function getPosReport(
+  from: string,
+  to: string,
+): Promise<{
+  byMethod: Array<{ paymentMethod: PosPaymentMethod; count: number; totalHellers: number }>;
+  totals: { count: number; totalHellers: number };
+}> {
+  const params = new URLSearchParams({ from, to });
+  const { data } = await fetchApi<{
+    data: {
+      byMethod: Array<{ paymentMethod: PosPaymentMethod; count: number; totalHellers: number }>;
+      totals: { count: number; totalHellers: number };
+    };
+  }>(`/admin/pos/report?${params.toString()}`);
+  return data;
+}
+
+// ─── Marketingové kampaně (fáze 2, bod 8) ─────────────────────────────
+
+export interface CampaignAudience {
+  /** all_optin = všichni se souhlasem; inactive_days = nebyli N dní; tag = podle štítku. */
+  type: 'all_optin' | 'inactive_days' | 'tag';
+  days?: number;
+  tag?: string;
+}
+
+export interface AdminCampaign {
+  id: string;
+  name: string;
+  channel: 'email' | 'sms' | 'whatsapp';
+  subject: string | null;
+  body: string;
+  audience: CampaignAudience;
+  status: 'draft' | 'scheduled' | 'sent';
+  sentCount: number;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export async function listCampaigns(): Promise<AdminCampaign[]> {
+  const { data } = await fetchApi<{ data: AdminCampaign[] }>('/admin/campaigns');
+  return data;
+}
+
+export async function createCampaign(input: {
+  name: string;
+  channel: 'email' | 'sms' | 'whatsapp';
+  subject?: string | null;
+  body: string;
+  audience: CampaignAudience;
+}): Promise<AdminCampaign> {
+  const { data } = await fetchApi<{ data: AdminCampaign }>('/admin/campaigns', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function previewCampaignAudience(
+  id: string,
+): Promise<{ count: number; sample: Array<{ name: string; contact: string | null }> }> {
+  const { data } = await fetchApi<{
+    data: { count: number; sample: Array<{ name: string; contact: string | null }> };
+  }>(`/admin/campaigns/${id}/audience`);
+  return data;
+}
+
+export async function sendCampaign(
+  id: string,
+  scheduledAt?: string,
+): Promise<{ sentCount: number; scheduledAt: string | null }> {
+  const { data } = await fetchApi<{ data: { sentCount: number; scheduledAt: string | null } }>(
+    `/admin/campaigns/${id}/send`,
+    { method: 'POST', body: JSON.stringify(scheduledAt ? { scheduledAt } : {}) },
+  );
+  return data;
+}
+
+export async function cancelCampaignSchedule(id: string): Promise<{ removed: number }> {
+  const { data } = await fetchApi<{ data: { removed: number } }>(
+    `/admin/campaigns/${id}/cancel-schedule`,
+    { method: 'POST' },
+  );
+  return data;
+}
+
+// ─── Provize a výplaty (payroll) ──────────────────────────────────────
+
+export interface CommissionRule {
+  id: string;
+  employeeId: string;
+  serviceId: string | null;
+  commissionPercent: number;
+}
+
+export interface PayoutReport {
+  from: string;
+  to: string;
+  lines: {
+    employeeId: string;
+    employeeName: string;
+    bookingsCount: number;
+    grossHellers: number;
+    commissionHellers: number;
+  }[];
+  totals: { bookingsCount: number; grossHellers: number; commissionHellers: number };
+}
+
+export interface Payout {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  periodFrom: string;
+  periodTo: string;
+  bookingsCount: number;
+  grossHellers: number;
+  commissionHellers: number;
+  status: 'pending' | 'paid';
+  paidAt: string | null;
+}
+
+export async function listCommissionRules(employeeId: string): Promise<CommissionRule[]> {
+  const { data } = await fetchApi<{ data: CommissionRule[] }>(
+    `/admin/payroll/commissions?employeeId=${employeeId}`,
+  );
+  return data;
+}
+
+export async function setCommissionRule(
+  employeeId: string,
+  input: { serviceId: string | null; commissionPercent: number },
+): Promise<CommissionRule> {
+  const { data } = await fetchApi<{ data: CommissionRule }>(
+    `/admin/payroll/employees/${employeeId}/commissions`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return data;
+}
+
+export async function deleteCommissionRule(id: string): Promise<void> {
+  await fetchApi(`/admin/payroll/commissions/${id}`, { method: 'DELETE' });
+}
+
+export async function getPayoutReport(from: string, to: string): Promise<PayoutReport> {
+  const { data } = await fetchApi<{ data: PayoutReport }>(
+    `/admin/payroll/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  );
+  return data;
+}
+
+export async function generatePayouts(from: string, to: string): Promise<{ generated: number }> {
+  const { data } = await fetchApi<{ data: { generated: number } }>(
+    '/admin/payroll/payouts/generate',
+    { method: 'POST', body: JSON.stringify({ from, to }) },
+  );
+  return data;
+}
+
+export async function listPayouts(): Promise<Payout[]> {
+  const { data } = await fetchApi<{ data: Payout[] }>('/admin/payroll/payouts');
+  return data;
+}
+
+export async function markPayoutPaid(id: string): Promise<void> {
+  await fetchApi(`/admin/payroll/payouts/${id}/paid`, { method: 'POST' });
+}
+
+// ─── Opakované rezervace (série) ──────────────────────────────────────
+
+export type SeriesFrequency = 'weekly' | 'biweekly' | 'triweekly' | 'fourweekly' | 'monthly';
+
+export async function createBookingSeries(input: {
+  serviceId: string;
+  employeeId: string;
+  startsAt: string;
+  frequency: SeriesFrequency;
+  occurrences: number;
+  customerName: string;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  customerNote?: string | null;
+}): Promise<{
+  seriesId: string;
+  created: number;
+  skipped: number;
+  skippedSlots: { startsAt: string }[];
+}> {
+  const { data } = await fetchApi<{
+    data: {
+      seriesId: string;
+      created: number;
+      skipped: number;
+      skippedSlots: { startsAt: string }[];
+    };
+  }>('/admin/booking-series', { method: 'POST', body: JSON.stringify(input) });
+  return data;
+}
+
+export async function cancelBookingSeries(id: string): Promise<void> {
+  await fetchApi(`/admin/booking-series/${id}/cancel`, { method: 'POST' });
+}
+
+// ─── Zákazníci: import, export, sloučení, typ ─────────────────────────
+
+export const CUSTOMER_TYPE_LABEL: Record<string, string> = {
+  regular: 'Běžný',
+  vip: 'VIP',
+  corporate: 'Firemní',
+  risky: 'Rizikový',
+  blocked: 'Zablokovaný',
+};
+
+export async function updateCustomer(
+  id: string,
+  input: {
+    customerType?: 'regular' | 'vip' | 'corporate' | 'risky' | 'blocked';
+    trusted?: boolean;
+  },
+): Promise<void> {
+  await fetchApi(`/admin/customers/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+}
+
+export async function importCustomers(rows: import('./csv').ImportCustomerRow[]): Promise<{
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: { row: number; message: string }[];
+}> {
+  const { data } = await fetchApi<{
+    data: {
+      created: number;
+      updated: number;
+      skipped: number;
+      errors: { row: number; message: string }[];
+    };
+  }>('/admin/customers/import', { method: 'POST', body: JSON.stringify({ rows }) });
+  return data;
+}
+
+export interface ExportedCustomer {
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null;
+  dateOfBirth: string | null;
+  customerType: string;
+  marketingOptIn: boolean;
+  createdAt: string;
+  visits: number;
+  lastVisitAt: string | null;
+}
+
+export async function exportCustomers(): Promise<ExportedCustomer[]> {
+  const { data } = await fetchApi<{ data: ExportedCustomer[] }>('/admin/customers/export');
+  return data;
+}
+
+export async function mergeCustomers(keepId: string, duplicateId: string): Promise<void> {
+  await fetchApi(`/admin/customers/${keepId}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ duplicateId }),
+  });
+}
+
+export interface ReviewSettings {
+  autoPublish: boolean;
+  googleReviewUrl: string | null;
+  googleBoostMinRating: number;
+  requestAfterHours: number;
+}
+
+export async function getReviewSettings(): Promise<ReviewSettings> {
+  const { data } = await fetchApi<{ data: ReviewSettings }>('/admin/reviews/settings');
+  return data;
+}
+
+export async function updateReviewSettings(
+  input: Partial<ReviewSettings>,
+): Promise<ReviewSettings> {
+  const { data } = await fetchApi<{ data: ReviewSettings }>('/admin/reviews/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function updateBookingDetails(
+  id: string,
+  input: { priceHellers?: number; internalNote?: string | null; arrived?: boolean },
+): Promise<AdminBooking> {
+  const { data } = await fetchApi<{ data: AdminBooking }>(`/admin/bookings/${id}/details`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export interface ServiceAddon {
+  id: string;
+  serviceId: string;
+  name: string;
+  extraMinutes: number;
+  extraPriceHellers: number;
+  isActive: boolean;
+}
+
+export async function listServiceAddons(serviceId: string): Promise<ServiceAddon[]> {
+  const { data } = await fetchApi<{ data: ServiceAddon[] }>(`/admin/services/${serviceId}/addons`);
+  return data;
+}
+
+export async function createServiceAddon(
+  serviceId: string,
+  input: { name: string; extraMinutes: number; extraPriceHellers: number },
+): Promise<ServiceAddon> {
+  const { data } = await fetchApi<{ data: ServiceAddon }>(`/admin/services/${serviceId}/addons`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function deleteServiceAddon(id: string): Promise<void> {
+  await fetchApi(`/admin/service-addons/${id}`, { method: 'DELETE' });
+}
+
+export interface WaitlistEntry {
+  id: string;
+  serviceId: string;
+  employeeId: string | null;
+  desiredDate: string;
+  customerName: string;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  status: string;
+  notifiedAt: string | null;
+  createdAt: string;
+}
+
+export async function listWaitlist(): Promise<WaitlistEntry[]> {
+  const { data } = await fetchApi<{ data: WaitlistEntry[] }>('/admin/waitlist');
+  return data;
+}
+
+export async function updateWaitlistEntry(
+  id: string,
+  status: 'waiting' | 'booked' | 'cancelled',
+): Promise<void> {
+  await fetchApi(`/admin/waitlist/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+}
+
+// ─── Texty zpráv zákazníkům ────────────────────────────────────────────
+
+export interface MessageTemplates {
+  placeholders: string[];
+  templates: Array<{
+    code: string;
+    default: { subject: string; body: string };
+    custom: { subject: string; body: string } | null;
+    isCustom: boolean;
+  }>;
+}
+
+export async function getMessageTemplates(): Promise<MessageTemplates> {
+  const { data } = await fetchApi<{ data: MessageTemplates }>('/admin/settings/message-templates');
+  return data;
+}
+
+export async function setMessageTemplate(
+  code: string,
+  template: { subject: string; body: string } | null,
+): Promise<MessageTemplates> {
+  const { data } = await fetchApi<{ data: MessageTemplates }>(
+    `/admin/settings/message-templates/${code}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ template }),
+    },
+  );
+  return data;
+}
+
+export interface CashDay {
+  date: string;
+  byMethod: Array<{
+    paymentMethod: string;
+    count: number;
+    totalHellers: number;
+    tipHellers: number;
+  }>;
+  cashInHellers: number;
+  closure: {
+    openingFloatHellers: number;
+    expectedCashHellers: number;
+    countedCashHellers: number;
+    differenceHellers: number;
+    note: string | null;
+    createdAt: string;
+  } | null;
+}
+
+export async function getCashDay(date: string): Promise<CashDay> {
+  const { data } = await fetchApi<{ data: CashDay }>(`/admin/pos/cash-day?date=${date}`);
+  return data;
+}
+
+export async function closeCashDay(input: {
+  date: string;
+  openingFloatHellers: number;
+  countedCashHellers: number;
+  note?: string | null;
+}): Promise<void> {
+  await fetchApi('/admin/pos/cash-closures', { method: 'POST', body: JSON.stringify(input) });
+}
+
+// ─── Slevové kódy ──────────────────────────────────────────────────────
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  discountPercent: number | null;
+  discountHellers: number | null;
+  validFrom: string | null;
+  validUntil: string | null;
+  maxUses: number | null;
+  usedCount: number;
+  serviceIds: string[];
+  isActive: boolean;
+}
+
+export async function listPromoCodes(): Promise<PromoCode[]> {
+  const { data } = await fetchApi<{ data: PromoCode[] }>('/admin/promo-codes');
+  return data;
+}
+
+export async function createPromoCode(input: {
+  code: string;
+  discountPercent?: number;
+  discountHellers?: number;
+  validUntil?: string | null;
+  maxUses?: number | null;
+  serviceIds?: string[];
+}): Promise<PromoCode> {
+  const { data } = await fetchApi<{ data: PromoCode }>('/admin/promo-codes', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function setPromoCodeActive(id: string, isActive: boolean): Promise<void> {
+  await fetchApi(`/admin/promo-codes/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isActive }),
+  });
+}
+
+// ─── Finanční report ───────────────────────────────────────────────────
+
+export interface FinanceReport {
+  from: string;
+  to: string;
+  byMethod: Array<{ source: 'pos' | 'payments'; method: string; count: number; total: number }>;
+  revenueHellers: number;
+  discountsHellers: number;
+  tipsHellers: number;
+  vat: Array<{ rate: number; gross: number; base: number; vat: number }>;
+  cancellations: {
+    cancelled: { count: number; value: number };
+    noShow: { count: number; value: number };
+    reasons: Array<{ reason: string; count: number }>;
+  };
+  tips: Array<{ employeeId: string | null; name: string; tips: number; count: number }>;
+}
+
+export async function getFinanceReport(from: string, to: string): Promise<FinanceReport> {
+  const q = new URLSearchParams({ from, to });
+  const { data } = await fetchApi<{ data: FinanceReport }>(`/admin/reports/finance?${q}`);
+  return data;
+}
+
+// ─── Vstupní formuláře (intake / souhlasy) ─────────────────────────────
+
+export interface IntakeField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'select' | 'checkbox' | 'date' | 'signature';
+  required: boolean;
+  options?: string[];
+}
+export interface IntakeForm {
+  id: string;
+  name: string;
+  description: string | null;
+  serviceId: string | null;
+  fields: IntakeField[];
+  isActive: boolean;
+}
+export interface IntakeSubmission {
+  id: string;
+  bookingId: string | null;
+  customerEmail: string;
+  answers: Record<string, string | boolean | number>;
+  createdAt: string;
+}
+
+export async function listIntakeForms(): Promise<IntakeForm[]> {
+  const { data } = await fetchApi<{ data: IntakeForm[] }>('/admin/intake-forms');
+  return data;
+}
+
+export async function createIntakeForm(input: {
+  name: string;
+  description: string | null;
+  serviceId: string | null;
+  fields: IntakeField[];
+}): Promise<IntakeForm> {
+  const { data } = await fetchApi<{ data: IntakeForm }>('/admin/intake-forms', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function updateIntakeForm(
+  id: string,
+  input: Partial<Pick<IntakeForm, 'name' | 'description' | 'serviceId' | 'fields' | 'isActive'>>,
+): Promise<IntakeForm> {
+  const { data } = await fetchApi<{ data: IntakeForm }>(`/admin/intake-forms/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function listIntakeSubmissions(formId: string): Promise<IntakeSubmission[]> {
+  const { data } = await fetchApi<{ data: IntakeSubmission[] }>(
+    `/admin/intake-forms/${formId}/submissions`,
+  );
+  return data;
+}
+
+// ─── Záznam z návštěvy (co se dělalo, interní poznámka, kdy znovu) ─────
+
+export interface AppointmentRecord {
+  id: string;
+  bookingId: string;
+  summary: string;
+  privateNote: string | null;
+  followUpAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export async function listAppointmentRecords(bookingId: string): Promise<AppointmentRecord[]> {
+  const { data } = await fetchApi<{ data: AppointmentRecord[] }>(
+    `/admin/appointment-records/booking/${bookingId}`,
+  );
+  return data;
+}
+
+export async function createAppointmentRecord(input: {
+  bookingId: string;
+  summary: string;
+  privateNote: string | null;
+  followUpAt: string | null;
+}): Promise<AppointmentRecord> {
+  const { data } = await fetchApi<{ data: AppointmentRecord }>('/admin/appointment-records', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function listBookingIntakeSubmissions(
+  bookingId: string,
+): Promise<Array<IntakeSubmission & { formName: string; fields: IntakeField[] }>> {
+  const { data } = await fetchApi<{
+    data: Array<IntakeSubmission & { formName: string; fields: IntakeField[] }>;
+  }>(`/admin/intake-forms/booking/${bookingId}/submissions`);
+  return data;
+}
+
+// ─── Schránka (zprávy z kontaktního formuláře webu) ────────────────────
+
+export interface ContactMessage {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  message: string;
+  source: string;
+  status: 'new' | 'done';
+  createdAt: string;
+}
+
+export async function listContactMessages(all = false): Promise<ContactMessage[]> {
+  const { data } = await fetchApi<{ data: ContactMessage[] }>(
+    `/admin/contact-messages${all ? '?all=1' : ''}`,
+  );
+  return data;
+}
+
+export async function setContactMessageStatus(id: string, status: 'new' | 'done'): Promise<void> {
+  await fetchApi(`/admin/contact-messages/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}
+
+// ─── Dvoufázové přihlášení (2FA) ───────────────────────────────────────
+
+export async function getTwoFactorStatus(): Promise<{ enabled: boolean }> {
+  const { data } = await fetchApi<{ data: { enabled: boolean } }>('/auth/2fa');
+  return data;
+}
+
+export async function setupTwoFactor(): Promise<{ secret: string; otpauthUrl: string }> {
+  const { data } = await fetchApi<{ data: { secret: string; otpauthUrl: string } }>(
+    '/auth/2fa/setup',
+    { method: 'POST' },
+  );
+  return data;
+}
+
+export async function enableTwoFactor(code: string): Promise<void> {
+  await fetchApi('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export async function disableTwoFactor(password: string, code: string): Promise<void> {
+  await fetchApi('/auth/2fa/disable', {
+    method: 'POST',
+    body: JSON.stringify({ password, code }),
+  });
+}
+
+// ─── Fotky klienta (před/po) — jen přes přihlášené API, žádné veřejné URL ──
+
+export interface ClientPhoto {
+  id: string;
+  contentType: string;
+  sizeBytes: number;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function listBookingPhotos(bookingId: string): Promise<ClientPhoto[]> {
+  const { data } = await fetchApi<{ data: ClientPhoto[] }>(`/admin/bookings/${bookingId}/photos`);
+  return data;
+}
+
+export async function uploadBookingPhoto(
+  bookingId: string,
+  input: {
+    contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+    dataBase64: string;
+    note: string | null;
+  },
+): Promise<ClientPhoto> {
+  const { data } = await fetchApi<{ data: ClientPhoto }>(`/admin/bookings/${bookingId}/photos`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function deleteClientPhoto(id: string): Promise<void> {
+  await fetchApi(`/admin/client-photos/${id}`, { method: 'DELETE' });
+}
+
+/** Stáhne fotku s přihlášením a vrátí dočasnou lokální adresu (URL.revokeObjectURL po použití). */
+export async function clientPhotoObjectUrl(id: string): Promise<string> {
+  const token = getAccessToken();
+  const res = await fetch(`${API_BASE}/admin/client-photos/${id}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok)
+    throw new AdminApiError(res.status, 'PHOTO_LOAD_FAILED', 'Fotku se nepodařilo načíst.');
+  return URL.createObjectURL(await res.blob());
 }

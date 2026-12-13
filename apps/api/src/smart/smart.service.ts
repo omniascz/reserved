@@ -375,7 +375,14 @@ export class SmartService {
   ): Promise<void> {
     const recipient = channel === 'sms' ? booking.customerPhone : booking.customerEmail;
     if (!recipient) return; // bez kontaktu nelze poslat — výzva zůstane „requested"
-    const confirmPath = `/confirm/${token}`;
+    // Absolutní odkaz na stránku v portálu (dřív relativní „/confirm/…“ bez stránky = nefunkční).
+    const [tenant] = await tx
+      .select({ slug: schema.tenants.slug })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    const portal = (process.env.PORTAL_BASE_URL ?? 'http://localhost:4003').replace(/\/+$/, '');
+    const confirmPath = `${portal}/potvrzeni/${tenant?.slug ?? ''}/${token}`;
     const body =
       channel === 'sms'
         ? `Potvrďte prosím účast na rezervaci ${booking.referenceCode}. Potvrdit: ${confirmPath}`

@@ -155,7 +155,42 @@ export class IntakeService {
 
       // Serverová validace povinných polí.
       const fields = (form.fields as IntakeField[]) ?? [];
-      const answers = dto.answers ?? {};
+      // Ukládáme jen odpovědi k polím formuláře (žádná cizí data navíc).
+      const answers: Record<string, string | boolean | number> = {};
+      for (const f of fields) {
+        const v = dto.answers?.[f.key];
+        if (v !== undefined) answers[f.key] = v;
+      }
+      for (const f of fields) {
+        const v = answers[f.key];
+        if (f.type !== 'signature' || v === undefined || v === '') continue;
+        // Podpis = PNG z kreslicí plochy, max ~200 kB.
+        if (
+          typeof v !== 'string' ||
+          !v.startsWith('data:image/png;base64,') ||
+          v.length > 200_000
+        ) {
+          throw new BadRequestException({
+            error: { code: 'VALIDATION_ERROR', message: `Neplatný podpis v poli ${f.key}.` },
+          });
+        }
+      }
+      // Navázání na rezervaci jen u rezervace tohoto salonu a téhož zákazníka (e-mail).
+      let customerId: string | null = null;
+      if (dto.bookingId) {
+        const [b] = await tx
+          .select({ email: schema.customers.email, customerId: schema.customers.id })
+          .from(schema.bookings)
+          .innerJoin(schema.customers, eq(schema.customers.id, schema.bookings.customerId))
+          .where(and(eq(schema.bookings.id, dto.bookingId), eq(schema.bookings.tenantId, tenantId)))
+          .limit(1);
+        if (!b || (b.email ?? '').toLowerCase() !== dto.customerEmail.toLowerCase()) {
+          throw new BadRequestException({
+            error: { code: 'BOOKING_MISMATCH', message: 'Rezervace k formuláři nepatří.' },
+          });
+        }
+        customerId = b.customerId;
+      }
       const missing: string[] = [];
       for (const f of fields) {
         if (!f.required) continue;
@@ -179,6 +214,7 @@ export class IntakeService {
           tenantId,
           formId,
           bookingId: dto.bookingId ?? null,
+          customerId,
           customerEmail: dto.customerEmail,
           answers,
         })
@@ -202,5 +238,31 @@ export class IntakeService {
         .orderBy(desc(schema.intakeSubmissions.createdAt))
         .limit(500);
     });
+  }
+
+  /** Vyplněné formuláře k jedné rezervaci (detail rezervace v kalendáři). */
+  async submissionsForBooking(tenantId: string, userId: string, role: AppRole, bookingId: string) {
+    assertCanManage(role);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), (tx) =>
+      tx
+        .select({
+          id: schema.intakeSubmissions.id,
+          bookingId: schema.intakeSubmissions.bookingId,
+          customerEmail: schema.intakeSubmissions.customerEmail,
+          answers: schema.intakeSubmissions.answers,
+          createdAt: schema.intakeSubmissions.createdAt,
+          formName: schema.intakeForms.name,
+          fields: schema.intakeForms.fields,
+        })
+        .from(schema.intakeSubmissions)
+        .innerJoin(schema.intakeForms, eq(schema.intakeForms.id, schema.intakeSubmissions.formId))
+        .where(
+          and(
+            eq(schema.intakeSubmissions.tenantId, tenantId),
+            eq(schema.intakeSubmissions.bookingId, bookingId),
+          ),
+        )
+        .orderBy(desc(schema.intakeSubmissions.createdAt)),
+    );
   }
 }

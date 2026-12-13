@@ -1,8 +1,10 @@
 'use client';
 
+import { WaitlistForm } from '../WaitlistForm';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import {
+  ANY_EMPLOYEE,
   createHold,
   getAvailability,
   isAbortError,
@@ -19,13 +21,16 @@ export function DateTimeStep({
   slug,
   service,
   employee,
+  addonIds = [],
   onPick,
   onBack,
 }: {
   slug: string;
   service: PublicService;
   employee: PublicEmployee;
-  onPick: (slot: AvailableSlot, hold: HoldResult) => void;
+  addonIds?: string[];
+  /** assigned = pracovník, ke kterému termín patří (při „kdokoli“ ho určí výběr času). */
+  onPick: (slot: AvailableSlot, hold: HoldResult, assigned: PublicEmployee) => void;
   onBack: () => void;
 }) {
   const t = useT();
@@ -39,6 +44,8 @@ export function DateTimeStep({
   // a rušíme ho při každé změně dne — jinak by jeho opožděná odpověď přepsala
   // termíny jiného dne.
   const refreshRef = useRef<AbortController | null>(null);
+  const any = employee.id === ANY_EMPLOYEE.id;
+  const employeeFilter = any ? undefined : employee.id;
 
   useEffect(() => {
     // Každá změna dne zruší předchozí požadavek. Bez toho může starší odpověď
@@ -48,7 +55,7 @@ export function DateTimeStep({
     refreshRef.current?.abort();
     setLoading(true);
     setError(null);
-    getAvailability(slug, service.id, date, employee.id, ac.signal)
+    getAvailability(slug, service.id, date, employeeFilter, ac.signal, addonIds)
       .then((data) => setAvailability(data))
       .catch((e) => {
         if (isAbortError(e)) return; // zrušili jsme ho sami, není to chyba
@@ -59,18 +66,45 @@ export function DateTimeStep({
         if (!ac.signal.aborted) setLoading(false);
       });
     return () => ac.abort();
-  }, [slug, service.id, employee.id, date, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- addonIds porovnáváme obsahem
+  }, [slug, service.id, employeeFilter, date, t, addonIds.join(',')]);
+
+  // Pracovníci volní v daný čas (u „kdokoli“ jich může být víc, každý s vlastní délkou).
+  function candidatesAt(startsAt: string) {
+    return (availability ?? []).flatMap((a) =>
+      a.slots
+        .filter((s) => s.startsAt === startsAt)
+        .map((s) => ({ slot: s, employeeId: a.employeeId, employeeName: a.employeeName })),
+    );
+  }
 
   async function pickSlot(slot: AvailableSlot) {
     setLocking(slot.startsAt);
     setError(null);
     try {
-      const hold = await createHold(slug, {
-        serviceId: service.id,
-        employeeId: employee.id,
-        startsAt: slot.startsAt,
-      });
-      onPick(slot, hold);
+      // „Kdokoli“: náhodné pořadí rozkládá zákazníky mezi pracovníky; když
+      // termín mezitím vezme někdo jiný, zkusí se další volný pracovník.
+      const candidates = any
+        ? candidatesAt(slot.startsAt).sort(() => Math.random() - 0.5)
+        : [{ slot, employeeId: employee.id, employeeName: '' }];
+      for (const [i, c] of candidates.entries()) {
+        try {
+          const hold = await createHold(slug, {
+            serviceId: service.id,
+            employeeId: c.employeeId,
+            startsAt: c.slot.startsAt,
+            addonIds,
+          });
+          const assigned = any
+            ? { ...ANY_EMPLOYEE, id: c.employeeId, displayName: c.employeeName }
+            : employee;
+          onPick(c.slot, hold, assigned);
+          return;
+        } catch (e) {
+          const last = i === candidates.length - 1;
+          if (!(e instanceof ReservedApiError && e.code === 'SLOT_TAKEN') || last) throw e;
+        }
+      }
     } catch (e) {
       if (e instanceof ReservedApiError && e.code === 'TENANT_EMAIL_UNVERIFIED') {
         // Zamknutí termínu je první místo, kde se blokace projeví.
@@ -81,7 +115,7 @@ export function DateTimeStep({
         refreshRef.current?.abort();
         const ac = new AbortController();
         refreshRef.current = ac;
-        getAvailability(slug, service.id, date, employee.id, ac.signal)
+        getAvailability(slug, service.id, date, employeeFilter, ac.signal, addonIds)
           .then((data) => {
             if (!ac.signal.aborted) setAvailability(data);
           })
@@ -94,7 +128,14 @@ export function DateTimeStep({
     }
   }
 
-  const slots = availability?.[0]?.slots ?? [];
+  // U „kdokoli“ sjednocené časy všech pracovníků, jinak sloty jednoho.
+  const slots = any
+    ? [
+        ...new Map(
+          (availability ?? []).flatMap((a) => a.slots).map((s) => [s.startsAt, s]),
+        ).values(),
+      ].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+    : (availability?.[0]?.slots ?? []);
 
   return (
     <div className="space-y-4">
@@ -102,7 +143,10 @@ export function DateTimeStep({
         <div>
           <h2 className="text-xl font-bold">{t('datetime.title')}</h2>
           <p className="text-sm text-slate-500 mt-1">
-            {service.name} · {employee.displayName ?? `${employee.firstName} ${employee.lastName}`}
+            {service.name} ·{' '}
+            {any
+              ? t('employee.any')
+              : (employee.displayName ?? `${employee.firstName} ${employee.lastName}`)}
           </p>
         </div>
         <button onClick={onBack} className="text-sm text-slate-500 hover:text-slate-900">
@@ -144,7 +188,16 @@ export function DateTimeStep({
       {loading ? (
         <div className="text-slate-400 py-8 text-center">{t('datetime.loading')}</div>
       ) : slots.length === 0 ? (
-        <div className="text-slate-500 py-8 text-center">{t('datetime.noSlots')}</div>
+        <div className="py-8 space-y-4">
+          <div className="text-slate-500 text-center">{t('datetime.noSlots')}</div>
+          <WaitlistForm
+            key={date}
+            slug={slug}
+            serviceId={service.id}
+            employeeId={any ? null : employee.id}
+            date={date}
+          />
+        </div>
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
           {slots.map((s) => (
