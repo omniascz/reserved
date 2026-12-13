@@ -351,6 +351,7 @@ export interface AdminServiceFull extends AdminService {
   metadata?: {
     priceType?: 'fixed' | 'from' | 'free';
     bookingWindow?: { days: number[]; from: string; to: string };
+    variants?: ServiceVariant[] | null;
   } | null;
 }
 
@@ -390,6 +391,14 @@ export async function listServiceCategories(): Promise<AdminServiceCategory[]> {
   return data;
 }
 
+/** Varianta služby (např. krátké / dlouhé vlasy) s vlastní délkou a cenou. */
+export interface ServiceVariant {
+  id: string;
+  name: string;
+  durationMinutes: number;
+  priceHellers: number;
+}
+
 export async function createService(input: {
   categoryId?: string | null;
   name: string;
@@ -408,6 +417,7 @@ export async function createService(input: {
   sortOrder?: number;
   priceType?: 'fixed' | 'from' | 'free';
   bookingWindow?: { days: number[]; from: string; to: string } | null;
+  variants?: Array<Omit<ServiceVariant, 'id'> & { id?: string }> | null;
 }): Promise<AdminServiceFull> {
   const { data } = await fetchApi<{ data: AdminServiceFull }>(`/admin/services`, {
     method: 'POST',
@@ -4445,4 +4455,49 @@ export async function disableTwoFactor(password: string, code: string): Promise<
     method: 'POST',
     body: JSON.stringify({ password, code }),
   });
+}
+
+// ─── Fotky klienta (před/po) — jen přes přihlášené API, žádné veřejné URL ──
+
+export interface ClientPhoto {
+  id: string;
+  contentType: string;
+  sizeBytes: number;
+  note: string | null;
+  createdAt: string;
+}
+
+export async function listBookingPhotos(bookingId: string): Promise<ClientPhoto[]> {
+  const { data } = await fetchApi<{ data: ClientPhoto[] }>(`/admin/bookings/${bookingId}/photos`);
+  return data;
+}
+
+export async function uploadBookingPhoto(
+  bookingId: string,
+  input: {
+    contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+    dataBase64: string;
+    note: string | null;
+  },
+): Promise<ClientPhoto> {
+  const { data } = await fetchApi<{ data: ClientPhoto }>(`/admin/bookings/${bookingId}/photos`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data;
+}
+
+export async function deleteClientPhoto(id: string): Promise<void> {
+  await fetchApi(`/admin/client-photos/${id}`, { method: 'DELETE' });
+}
+
+/** Stáhne fotku s přihlášením a vrátí dočasnou lokální adresu (URL.revokeObjectURL po použití). */
+export async function clientPhotoObjectUrl(id: string): Promise<string> {
+  const token = getAccessToken();
+  const res = await fetch(`${API_BASE}/admin/client-photos/${id}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok)
+    throw new AdminApiError(res.status, 'PHOTO_LOAD_FAILED', 'Fotku se nepodařilo načíst.');
+  return URL.createObjectURL(await res.blob());
 }

@@ -18,6 +18,9 @@ export function ServiceStep({
   // Služba s doplňky: nejdřív nabídka doplňků, pak teprve další krok.
   const [withAddons, setWithAddons] = useState<PublicService | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [variant, setVariant] = useState<string | null>(null);
+  const pick = (s: PublicService, addons: string[], v: string | null) =>
+    onPick(s, [...(v ? [`v:${v}`] : []), ...addons]);
 
   useEffect(() => {
     listServices(slug)
@@ -38,10 +41,11 @@ export function ServiceStep({
           <button
             key={s.id}
             onClick={() => {
-              if (s.addons?.length) {
+              if (s.addons?.length || s.variants?.length) {
                 setWithAddons(s);
                 setChosen([]);
-              } else onPick(s, []);
+                setVariant(null);
+              } else pick(s, [], null);
             }}
             className="text-left p-4 border border-slate-200 rounded-lg hover:border-brand-500 hover:shadow-md transition group"
             style={s.color ? { borderLeftColor: s.color, borderLeftWidth: '4px' } : undefined}
@@ -55,7 +59,9 @@ export function ServiceStep({
               <span className="font-semibold text-slate-900">
                 {s.priceType === 'free'
                   ? t('price.free')
-                  : `${s.priceType === 'from' ? `${t('price.from')} ` : ''}${formatPrice(s.priceHellers, s.currency)}`}
+                  : s.variants?.length
+                    ? `${t('price.from')} ${formatPrice(Math.min(...s.variants.map((v) => v.priceHellers)), s.currency)}`
+                    : `${s.priceType === 'from' ? `${t('price.from')} ` : ''}${formatPrice(s.priceHellers, s.currency)}`}
               </span>
             </div>
           </button>
@@ -63,10 +69,34 @@ export function ServiceStep({
       </div>
       {withAddons && (
         <div className="border border-brand-300 rounded-lg p-4 space-y-2" data-testid="addons">
-          <div className="font-semibold">
-            {withAddons.name} – {t('service.addons')}
-          </div>
-          {withAddons.addons!.map((a) => (
+          {!!withAddons.variants?.length && (
+            <fieldset className="space-y-2" data-testid="variants">
+              <legend className="font-semibold">
+                {withAddons.name} – {t('service.variant')}
+              </legend>
+              {withAddons.variants.map((v) => (
+                <label key={v.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="variant"
+                    checked={variant === v.id}
+                    onChange={() => setVariant(v.id)}
+                  />
+                  <span className="flex-1">{v.name}</span>
+                  <span className="text-slate-500">
+                    {formatDuration(v.durationMinutes)} ·{' '}
+                    {formatPrice(v.priceHellers, withAddons.currency)}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {!!withAddons.addons?.length && (
+            <div className="font-semibold">
+              {withAddons.name} – {t('service.addons')}
+            </div>
+          )}
+          {(withAddons.addons ?? []).map((a) => (
             <label key={a.id} className="flex items-center gap-2 text-sm cursor-pointer">
               <input
                 type="checkbox"
@@ -85,8 +115,9 @@ export function ServiceStep({
           ))}
           <button
             type="button"
-            onClick={() => onPick(withAddons, chosen)}
-            className="mt-2 px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold"
+            onClick={() => pick(withAddons, chosen, variant)}
+            disabled={!!withAddons.variants?.length && !variant}
+            className="mt-2 px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold disabled:opacity-50"
           >
             {t('service.continue')}
           </button>

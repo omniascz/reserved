@@ -2,6 +2,7 @@
 
 import { CheckoutPanel } from './CheckoutPanel';
 import { VisitRecords } from './VisitRecords';
+import { ClientPhotos } from './ClientPhotos';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FullCalendar from '@fullcalendar/react';
@@ -862,6 +863,7 @@ function BookingModal({
         </dl>
 
         <VisitRecords bookingId={booking.id} />
+        <ClientPhotos bookingId={booking.id} />
 
         <div className="flex justify-end gap-2 mt-6 flex-wrap">
           {receipt && (

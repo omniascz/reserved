@@ -115,6 +115,8 @@ export interface PublicService {
   priceType?: 'fixed' | 'from' | 'free';
   /** Volitelné doplňky (prodlouží termín a přičtou cenu). */
   addons?: { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[];
+  /** Varianty služby (vlastní délka a cena); je-li jich víc než 0, jedna se musí vybrat. */
+  variants?: { id: string; name: string; durationMinutes: number; priceHellers: number }[];
 }
 
 export async function listServices(slug: string): Promise<PublicService[]> {
@@ -188,6 +190,13 @@ export async function getAvailableDays(
   return data;
 }
 
+// shortcut: zvolená varianta jede v seznamu doplňků jako „v:<id>“ (BookingFlow a
+// DateTimeStep se nemusely měnit); oddělí se až tady před voláním API.
+export function splitExtras(ids: string[]): { addonIds: string[]; variantId: string | null } {
+  const v = ids.find((x) => x.startsWith('v:'));
+  return { addonIds: ids.filter((x) => !x.startsWith('v:')), variantId: v ? v.slice(2) : null };
+}
+
 export async function getAvailability(
   slug: string,
   serviceId: string,
@@ -198,7 +207,9 @@ export async function getAvailability(
 ): Promise<AvailabilityForEmployee[]> {
   const params = new URLSearchParams({ serviceId, date });
   if (employeeId) params.append('employeeId', employeeId);
-  if (addonIds.length) params.append('addonIds', addonIds.join(','));
+  const extras = splitExtras(addonIds);
+  if (extras.addonIds.length) params.append('addonIds', extras.addonIds.join(','));
+  if (extras.variantId) params.append('variantId', extras.variantId);
   const { data } = await fetchApi<{ data: AvailabilityForEmployee[] }>(
     `/public/${slug}/availability?${params.toString()}`,
     { signal },
@@ -224,7 +235,7 @@ export async function createHold(
 ): Promise<HoldResult> {
   const { data } = await fetchApi<{ data: HoldResult }>(`/public/${slug}/holds`, {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, ...splitExtras(input.addonIds ?? []) }),
   });
   return data;
 }

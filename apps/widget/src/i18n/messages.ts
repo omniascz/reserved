@@ -89,6 +89,7 @@ export const messages = {
     'promo.label': 'Slevový nebo doporučovací kód',
     'intake.intro': 'Salon vás prosí o vyplnění krátkého formuláře před návštěvou.',
     'intake.submit': 'Odeslat formulář',
+    'service.variant': 'vyberte variantu',
     'intake.saved': 'Formulář uložen. Děkujeme.',
     'intake.signatureMissing': 'Chybí podpis.',
     'promo.referral':
@@ -217,6 +218,7 @@ export const messages = {
     'promo.label': 'Discount or referral code',
     'intake.intro': 'The salon asks you to fill in a short form before your visit.',
     'intake.submit': 'Send form',
+    'service.variant': 'choose an option',
     'intake.saved': 'Form saved. Thank you.',
     'intake.signatureMissing': 'Signature missing.',
     'promo.referral':

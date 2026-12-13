@@ -41,6 +41,8 @@ interface FormState {
   windowDays: number[];
   windowFrom: string;
   windowTo: string;
+  /** Varianty; cena v Kč jako text (editace), id u existujících. */
+  variants: Array<{ id?: string; name: string; durationMinutes: number; priceKc: string }>;
 }
 
 const DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
@@ -65,6 +67,7 @@ const EMPTY_FORM: FormState = {
   windowDays: [],
   windowFrom: '',
   windowTo: '',
+  variants: [],
 };
 
 function formatPrice(hellers: number): string {
@@ -165,6 +168,12 @@ export default function ServicesPage() {
       windowDays: s.metadata?.bookingWindow?.days ?? [],
       windowFrom: s.metadata?.bookingWindow?.from ?? '',
       windowTo: s.metadata?.bookingWindow?.to ?? '',
+      variants: (s.metadata?.variants ?? []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        durationMinutes: v.durationMinutes,
+        priceKc: String(v.priceHellers / 100),
+      })),
     });
   }
 
@@ -196,6 +205,14 @@ export default function ServicesPage() {
                 to: editing.windowTo || '23:59',
               }
             : null,
+        variants: editing.variants
+          .filter((v) => v.name.trim())
+          .map((v) => ({
+            ...(v.id && { id: v.id }),
+            name: v.name.trim(),
+            durationMinutes: v.durationMinutes,
+            priceHellers: Math.round(Number(v.priceKc.replace(',', '.')) * 100),
+          })),
       };
       if (editing.id) {
         await updateService(editing.id, { ...payload, isActive: editing.isActive });
@@ -366,6 +383,80 @@ export default function ServicesPage() {
                     <option value="from">Cena „od“ (konečná na místě)</option>
                     <option value="free">Zdarma</option>
                   </select>
+                </div>
+                <div className="md:col-span-2 space-y-2" data-testid="service-variants">
+                  <span className="block text-sm font-medium">
+                    Varianty (např. krátké / dlouhé vlasy) — zákazník jednu vybere; prázdné = bez
+                    variant
+                  </span>
+                  {editing.variants.map((v, i) => {
+                    const set = (patch: Partial<FormState['variants'][number]>) =>
+                      setEditing({
+                        ...editing,
+                        variants: editing.variants.map((x, j) =>
+                          j === i ? { ...x, ...patch } : x,
+                        ),
+                      });
+                    return (
+                      <div key={i} className="flex flex-wrap gap-2 items-center text-sm">
+                        <input
+                          aria-label={`Název varianty ${i + 1}`}
+                          placeholder="Název"
+                          value={v.name}
+                          onChange={(e) => set({ name: e.target.value })}
+                          className="flex-1 min-w-40 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        <input
+                          type="number"
+                          min={5}
+                          aria-label={`Délka varianty ${i + 1} v minutách`}
+                          value={v.durationMinutes}
+                          onChange={(e) => set({ durationMinutes: Number(e.target.value) })}
+                          className="w-20 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        min
+                        <input
+                          inputMode="decimal"
+                          aria-label={`Cena varianty ${i + 1} v Kč`}
+                          value={v.priceKc}
+                          onChange={(e) => set({ priceKc: e.target.value })}
+                          className="w-24 border border-slate-300 rounded px-2 py-1.5"
+                        />
+                        Kč
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditing({
+                              ...editing,
+                              variants: editing.variants.filter((_, j) => j !== i),
+                            })
+                          }
+                          className="text-red-600"
+                        >
+                          Odebrat
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditing({
+                        ...editing,
+                        variants: [
+                          ...editing.variants,
+                          {
+                            name: '',
+                            durationMinutes: editing.durationMinutes,
+                            priceKc: String(editing.priceHellers / 100),
+                          },
+                        ],
+                      })
+                    }
+                    className="text-sm text-brand-700 hover:underline"
+                  >
+                    + Přidat variantu
+                  </button>
                 </div>
                 <div className="md:col-span-2" data-testid="service-window">
                   <span className="block text-sm font-medium mb-1">
