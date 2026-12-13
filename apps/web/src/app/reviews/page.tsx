@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
+import { ReviewSettingsCard } from './ReviewSettingsCard';
 import {
   AdminApiError,
   clearAuth,
@@ -84,6 +85,8 @@ export default function ReviewsPage() {
             : `Průměr ${avg.toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} z 5 (${published.length} zveřejněných).`}{' '}
           Zveřejněné recenze se ukazují u služeb ve widgetu.
         </p>
+
+        <ReviewSettingsCard />
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-3 rounded mb-4">

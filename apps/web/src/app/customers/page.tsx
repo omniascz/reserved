@@ -10,8 +10,12 @@ import {
   getAccessToken,
   listCustomers,
   listCustomerTags,
+  exportCustomers,
+  importCustomers,
+  CUSTOMER_TYPE_LABEL,
   type AdminCustomer,
 } from '@/lib/api';
+import { mapCustomerCsv, toCsv } from '@/lib/csv';
 
 export default function CustomersPage() {
   const router = useRouter();
@@ -21,6 +25,83 @@ export default function CustomersPage() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  async function handleImport(file: File) {
+    setError(null);
+    setInfo(null);
+    try {
+      const { rows, columns } = mapCustomerCsv(await file.text());
+      if (rows.length === 0) {
+        setError('V souboru nejsou žádní zákazníci (chybí hlavička nebo řádky).');
+        return;
+      }
+      if (!rows.some((r) => r.firstName)) {
+        setError('V hlavičce chybí sloupec se jménem (Jméno / Jméno a příjmení / Name).');
+        return;
+      }
+      if (
+        !window.confirm(
+          `Načíst ${rows.length} zákazníků? Rozpoznané sloupce: ${columns.join(', ')}. ` +
+            'Existující zákazníci (stejný e-mail nebo telefon) se nezdvojí.',
+        )
+      )
+        return;
+      const r = await importCustomers(rows);
+      setInfo(
+        `Nově ${r.created}, doplněno ${r.updated}, beze změny ${r.skipped}.` +
+          (r.errors.length
+            ? ` Chyby: ${r.errors
+                .slice(0, 5)
+                .map((x) => `řádek ${x.row}: ${x.message}`)
+                .join('; ')}${r.errors.length > 5 ? '…' : ''}`
+            : ''),
+      );
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Import se nepovedl.');
+    }
+  }
+
+  async function handleExport() {
+    try {
+      const list = await exportCustomers();
+      const csv = toCsv([
+        [
+          'Jméno',
+          'Příjmení',
+          'E-mail',
+          'Telefon',
+          'Datum narození',
+          'Typ',
+          'Souhlas s nabídkami',
+          'Návštěv',
+          'Poslední návštěva',
+          'Založen',
+        ],
+        ...list.map((c) => [
+          c.firstName,
+          c.lastName,
+          c.email,
+          c.phone,
+          c.dateOfBirth ? c.dateOfBirth.slice(0, 10) : '',
+          CUSTOMER_TYPE_LABEL[c.customerType] ?? c.customerType,
+          c.marketingOptIn ? 'ano' : 'ne',
+          c.visits,
+          c.lastVisitAt ? new Date(c.lastVisitAt).toLocaleDateString('cs-CZ') : '',
+          new Date(c.createdAt).toLocaleDateString('cs-CZ'),
+        ]),
+      ]);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zakaznici-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export se nepovedl.');
+    }
+  }
 
   useEffect(() => {
     if (!getAccessToken()) router.replace('/login');
@@ -71,7 +152,35 @@ export default function CustomersPage() {
             onChange={(e) => setSearch(e.target.value)}
             className="px-3 py-2 border border-slate-300 rounded-lg w-72 focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+          <div className="flex gap-2">
+            <label className="px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium cursor-pointer hover:bg-slate-50">
+              Import CSV
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="sr-only"
+                aria-label="Soubor CSV se zákazníky"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void handleImport(f);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleExport}
+              className="px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium hover:bg-slate-50"
+            >
+              Export CSV
+            </button>
+          </div>
         </div>
+        {info && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm p-3 rounded mb-4">
+            {info}
+          </div>
+        )}
 
         {tags.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-4">
@@ -152,12 +261,12 @@ export default function CustomersPage() {
                           ? 'bg-amber-100 text-amber-800'
                           : c.customerType === 'corporate'
                             ? 'bg-blue-100 text-blue-800'
-                            : c.customerType === 'risky'
+                            : c.customerType === 'risky' || c.customerType === 'blocked'
                               ? 'bg-red-100 text-red-800'
                               : 'bg-slate-100 text-slate-700'
                       }`}
                     >
-                      {c.customerType}
+                      {CUSTOMER_TYPE_LABEL[c.customerType] ?? c.customerType}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-slate-500">

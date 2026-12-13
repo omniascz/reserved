@@ -29,6 +29,21 @@ const GROUPS: NavGroup[] = [
     items: [
       { href: '/calendar', label: 'Kalendář', description: 'Drag-and-drop kalendář rezervací' },
       {
+        href: '/waitlist',
+        label: 'Čekací listina',
+        description: 'Zákazníci čekající na uvolněný termín',
+      },
+      {
+        href: '/intake-forms',
+        label: 'Vstupní formuláře',
+        description: 'Dotazník a souhlas s podpisem po rezervaci',
+      },
+      {
+        href: '/inbox',
+        label: 'Schránka',
+        description: 'Zprávy z kontaktního formuláře webu',
+      },
+      {
         href: '/restaurace',
         label: 'Restaurace',
         description: 'Půdorys stolů, rezervace, walk-in',
@@ -50,6 +65,12 @@ const GROUPS: NavGroup[] = [
       { href: '/payments', label: 'Platby', description: 'Hotovost, terminál, Stripe, QR' },
       { href: '/pos', label: 'Pokladna', description: 'Prodej zboží, tržba za den', badge: 'new' },
       { href: '/reviews', label: 'Recenze', description: 'Hodnocení od zákazníků', badge: 'new' },
+      {
+        href: '/campaigns',
+        label: 'Kampaně',
+        description: 'Nabídky zákazníkům se souhlasem',
+        badge: 'new',
+      },
     ],
   },
   {
@@ -69,6 +90,7 @@ const GROUPS: NavGroup[] = [
       { href: '/subscription-plans', label: 'Předplatné', description: 'Měsíční členské plány' },
       { href: '/corporate-accounts', label: 'Firmy', description: 'B2B účty' },
       { href: '/vouchers', label: 'Poukazy', description: 'Dárkové poukazy', badge: 'new' },
+      { href: '/promo-codes', label: 'Slevové kódy', description: 'Kódy pro online rezervace' },
       {
         href: '/loyalty',
         label: 'Věrnostní program',
@@ -83,11 +105,17 @@ const GROUPS: NavGroup[] = [
     items: [
       { href: '/employees', label: 'Zaměstnanci', description: 'Tým, pracovní doba' },
       {
+        href: '/team-access',
+        label: 'Přístupy týmu',
+        description: 'Pozvánky, přihlášení, role',
+      },
+      {
         href: '/resources',
         label: 'Přístroje',
         description: 'EMS stroje, místnosti, vybavení',
         badge: 'new',
       },
+      { href: '/commissions', label: 'Provize', description: 'Podíl z tržeb, výplaty' },
       { href: '/branches', label: 'Pobočky', description: 'Více provozoven' },
       { href: '/blocks', label: 'Blokace', description: 'Dovolené, neplánované odstávky' },
       { href: '/holidays', label: 'Svátky', description: 'Státní svátky a custom' },
@@ -145,6 +173,16 @@ const GROUPS: NavGroup[] = [
     label: 'Účet',
     items: [
       { href: '/settings', label: 'Nastavení', description: 'Rezervační pravidla, notifikace' },
+      {
+        href: '/settings/messages',
+        label: 'Texty zpráv',
+        description: 'Potvrzení, připomínka, přesun, zrušení',
+      },
+      {
+        href: '/settings/security',
+        label: 'Zabezpečení',
+        description: 'Dvoufázové přihlášení kódem z telefonu',
+      },
       { href: '/billing', label: 'Fakturace', description: 'Plán, faktury, platební karta' },
     ],
   },

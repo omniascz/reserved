@@ -3,6 +3,7 @@
 // Pokladna: prodej zboží (vosky, šampony…) a ručních položek, přehled tržby
 // za zvolený den a správa zboží se skladem.
 
+import { CashClosure } from './CashClosure';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
@@ -27,6 +28,7 @@ const METHOD_LABEL: Record<PosPaymentMethod, string> = {
   cash: 'Hotově',
   card_manual: 'Kartou (terminál)',
   voucher: 'Poukazem',
+  qr_bank: 'QR platba / převod',
 };
 
 const kc = (h: number) => `${(h / 100).toLocaleString('cs-CZ')} Kč`;
@@ -411,6 +413,7 @@ export default function PosPage() {
             </button>
           </form>
         </section>
+        <CashClosure />
       </main>
     </div>
   );

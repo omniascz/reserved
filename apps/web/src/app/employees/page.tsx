@@ -1,5 +1,6 @@
 'use client';
 
+import { ScheduleOverrides } from './ScheduleOverrides';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NavHeader } from '@/components/NavHeader';
@@ -10,28 +11,53 @@ import {
   deleteEmployee,
   getAccessToken,
   getEmployeeSchedule,
-  getEmployeeServiceIds,
+  getEmployeeServices,
   listEmployeesFull,
   listServices,
   setEmployeeSchedule,
   updateEmployee,
   type AdminEmployeeFull,
   type AdminService,
+  type EmployeeServiceTerm,
   type WorkingHoursDay,
 } from '@/lib/api';
 
 const DNY = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
 
 /** Pracovní doba po dnech; index 0 = pondělí. `on: false` = volno. */
-type Tyden = Array<{ on: boolean; start: string; end: string }>;
+// shortcut: jedna směna na den (s paritou týdne); různé časy v lichém a sudém týdnu
+// téhož dne editor neumí — API ano (víc řádků na den), doplnit až bude poptávka.
+type Tyden = Array<{
+  on: boolean;
+  start: string;
+  end: string;
+  pauzaOd: string;
+  pauzaDo: string;
+  parita: 'all' | 'odd' | 'even';
+}>;
 
 function vychoziTyden(): Tyden {
-  return DNY.map((_, i) => ({ on: i < 5, start: '09:00', end: '17:00' }));
+  return DNY.map((_, i) => ({
+    on: i < 5,
+    start: '09:00',
+    end: '17:00',
+    pauzaOd: '',
+    pauzaDo: '',
+    parita: 'all' as const,
+  }));
 }
 
 function tydenZRozvrhu(rows: WorkingHoursDay[]): Tyden {
-  const t = DNY.map(() => ({ on: false, start: '09:00', end: '17:00' }));
-  for (const r of rows) t[r.dayOfWeek - 1] = { on: true, start: r.startTime, end: r.endTime };
+  const t = vychoziTyden().map((d) => ({ ...d, on: false }));
+  for (const r of rows)
+    t[r.dayOfWeek - 1] = {
+      on: true,
+      start: r.startTime,
+      end: r.endTime,
+      pauzaOd: r.breakStartTime ?? '',
+      pauzaDo: r.breakEndTime ?? '',
+      parita: r.weekParity ?? 'all',
+    };
   return t;
 }
 
@@ -50,6 +76,8 @@ interface FormState {
   sortOrder: number;
   isActive: boolean;
   serviceIds: string[];
+  /** Vlastní délka (min) a cena (Kč) u služby jako text z formuláře; prázdné = podle služby. */
+  terms: Record<string, { min: string; kc: string }>;
   tyden: Tyden;
 }
 
@@ -68,6 +96,7 @@ const EMPTY_FORM: FormState = {
   sortOrder: 0,
   isActive: true,
   serviceIds: [],
+  terms: {},
   tyden: vychoziTyden(),
 };
 
@@ -112,13 +141,10 @@ export default function EmployeesPage() {
 
   async function startEdit(e: AdminEmployeeFull) {
     setError(null);
-    let serviceIds: string[];
+    let sluzby: EmployeeServiceTerm[];
     let rozvrh: WorkingHoursDay[];
     try {
-      [serviceIds, rozvrh] = await Promise.all([
-        getEmployeeServiceIds(e.id),
-        getEmployeeSchedule(e.id),
-      ]);
+      [sluzby, rozvrh] = await Promise.all([getEmployeeServices(e.id), getEmployeeSchedule(e.id)]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Chyba');
       return;
@@ -137,7 +163,16 @@ export default function EmployeesPage() {
       acceptsOnlineBookings: e.acceptsOnlineBookings,
       sortOrder: e.sortOrder,
       isActive: e.isActive,
-      serviceIds,
+      serviceIds: sluzby.map((x) => x.serviceId),
+      terms: Object.fromEntries(
+        sluzby.map((x) => [
+          x.serviceId,
+          {
+            min: x.customDurationMinutes?.toString() ?? '',
+            kc: x.customPriceHellers != null ? String(x.customPriceHellers / 100) : '',
+          },
+        ]),
+      ),
       tyden: tydenZRozvrhu(rozvrh),
     });
   }
@@ -159,9 +194,28 @@ export default function EmployeesPage() {
         acceptsOnlineBookings: editing.acceptsOnlineBookings,
         sortOrder: editing.sortOrder,
         serviceIds: editing.serviceIds,
+        serviceTerms: editing.serviceIds.map((serviceId) => {
+          const t = editing.terms[serviceId];
+          return {
+            serviceId,
+            customDurationMinutes: t?.min ? Number(t.min) : null,
+            customPriceHellers: t?.kc ? Math.round(Number(t.kc) * 100) : null,
+          };
+        }),
       };
       const schedule: WorkingHoursDay[] = editing.tyden.flatMap((d, i) =>
-        d.on ? [{ dayOfWeek: i + 1, startTime: d.start, endTime: d.end }] : [],
+        d.on
+          ? [
+              {
+                dayOfWeek: i + 1,
+                startTime: d.start,
+                endTime: d.end,
+                breakStartTime: d.pauzaOd && d.pauzaDo ? d.pauzaOd : null,
+                breakEndTime: d.pauzaOd && d.pauzaDo ? d.pauzaDo : null,
+                weekParity: d.parita,
+              },
+            ]
+          : [],
       );
       const chyba = editing.tyden.findIndex((d) => d.on && d.start >= d.end);
       if (chyba >= 0) {
@@ -341,24 +395,63 @@ export default function EmployeesPage() {
                       Zatím žádné služby — přidej je v Službách.
                     </p>
                   ) : (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      {services.map((svc) => (
-                        <label key={svc.id} className="inline-flex items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={editing.serviceIds.includes(svc.id)}
-                            onChange={(e) =>
-                              setEditing({
-                                ...editing,
-                                serviceIds: e.target.checked
-                                  ? [...editing.serviceIds, svc.id]
-                                  : editing.serviceIds.filter((x) => x !== svc.id),
-                              })
-                            }
-                          />
-                          {svc.name}
-                        </label>
-                      ))}
+                    <div className="space-y-1">
+                      {services.map((svc) => {
+                        const on = editing.serviceIds.includes(svc.id);
+                        const t = editing.terms[svc.id] ?? { min: '', kc: '' };
+                        const zmenTerm = (patch: Partial<typeof t>) =>
+                          setEditing({
+                            ...editing,
+                            terms: { ...editing.terms, [svc.id]: { ...t, ...patch } },
+                          });
+                        return (
+                          <div key={svc.id} className="flex flex-wrap items-center gap-2 text-sm">
+                            <label className="inline-flex items-center gap-2 min-w-[180px]">
+                              <input
+                                type="checkbox"
+                                checked={on}
+                                onChange={(e) =>
+                                  setEditing({
+                                    ...editing,
+                                    serviceIds: e.target.checked
+                                      ? [...editing.serviceIds, svc.id]
+                                      : editing.serviceIds.filter((x) => x !== svc.id),
+                                  })
+                                }
+                              />
+                              {svc.name}
+                            </label>
+                            {on && (
+                              <>
+                                <input
+                                  type="number"
+                                  min={5}
+                                  max={1440}
+                                  aria-label={`${svc.name} – vlastní délka (min)`}
+                                  placeholder={`${svc.durationMinutes} min`}
+                                  value={t.min}
+                                  onChange={(e) => zmenTerm({ min: e.target.value })}
+                                  className="w-24 px-2 py-1 border border-slate-300 rounded"
+                                />
+                                <span className="text-slate-500">min</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  aria-label={`${svc.name} – vlastní cena (Kč)`}
+                                  placeholder={`${svc.priceHellers / 100} Kč`}
+                                  value={t.kc}
+                                  onChange={(e) => zmenTerm({ kc: e.target.value })}
+                                  className="w-24 px-2 py-1 border border-slate-300 rounded"
+                                />
+                                <span className="text-slate-500">Kč</span>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <p className="text-xs text-slate-500">
+                        Délku a cenu vyplňte jen tam, kde se u tohoto pracovníka liší od služby.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -399,6 +492,34 @@ export default function EmployeesPage() {
                                 onChange={(e) => zmen({ end: e.target.value })}
                                 className="border border-slate-300 rounded px-2 py-1"
                               />
+                              <span className="text-slate-500 ml-2">pauza</span>
+                              <input
+                                type="time"
+                                aria-label={`${DNY[i]} pauza od`}
+                                value={d.pauzaOd}
+                                onChange={(e) => zmen({ pauzaOd: e.target.value })}
+                                className="border border-slate-300 rounded px-2 py-1"
+                              />
+                              <span>–</span>
+                              <input
+                                type="time"
+                                aria-label={`${DNY[i]} pauza do`}
+                                value={d.pauzaDo}
+                                onChange={(e) => zmen({ pauzaDo: e.target.value })}
+                                className="border border-slate-300 rounded px-2 py-1"
+                              />
+                              <select
+                                aria-label={`${DNY[i]} které týdny`}
+                                value={d.parita}
+                                onChange={(e) =>
+                                  zmen({ parita: e.target.value as Tyden[number]['parita'] })
+                                }
+                                className="border border-slate-300 rounded px-2 py-1"
+                              >
+                                <option value="all">každý týden</option>
+                                <option value="odd">liché týdny</option>
+                                <option value="even">sudé týdny</option>
+                              </select>
                             </>
                           ) : (
                             <span className="text-slate-400">volno</span>
@@ -408,6 +529,7 @@ export default function EmployeesPage() {
                     })}
                   </div>
                 </div>
+                {editing.id && <ScheduleOverrides employeeId={editing.id} />}
               </div>
 
               <div className="flex justify-end gap-2 mt-6">

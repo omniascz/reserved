@@ -14,6 +14,7 @@ import {
   listVouchers,
   redeemVoucher,
   type AdminVoucher,
+  getTenantSlug,
 } from '@/lib/api';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -28,6 +29,9 @@ const input = 'px-3 py-2 border border-slate-300 rounded-lg';
 const btn = 'bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded font-medium';
 
 export default function VouchersPage() {
+  // Slug salonu z localStorage až po načtení v prohlížeči (jinak nesoulad SSR/klient).
+  const [shopSlug, setShopSlug] = useState('');
+  useEffect(() => setShopSlug(getTenantSlug() ?? ''), []);
   const router = useRouter();
   const [vouchers, setVouchers] = useState<AdminVoucher[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,7 +118,19 @@ export default function VouchersPage() {
     <div className="min-h-screen flex flex-col">
       <NavHeader />
       <main className="flex-1 p-6 max-w-5xl mx-auto w-full">
-        <h2 className="text-2xl font-bold mb-4">Dárkové poukazy</h2>
+        <h2 className="text-2xl font-bold mb-2">Dárkové poukazy</h2>
+        <p className="text-sm text-slate-600 mb-4" data-testid="voucher-shop-link">
+          Online prodej poukazů (dejte odkaz na web nebo Instagram):{' '}
+          <a
+            href={`${process.env.NEXT_PUBLIC_WIDGET_URL ?? 'http://localhost:4004'}/${shopSlug}/poukaz`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-brand-700 underline break-all"
+          >
+            {`${process.env.NEXT_PUBLIC_WIDGET_URL ?? 'http://localhost:4004'}/${shopSlug}/poukaz`}
+          </a>
+          . Platí se přes zapnutou online platební bránu; po zaplacení poukaz přijde e-mailem.
+        </p>
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-3 rounded mb-4">
