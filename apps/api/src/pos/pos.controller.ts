@@ -22,6 +22,8 @@ import {
   type CreateProductDto,
   type CreateSaleDto,
   type UpdateProductDto,
+  CashClosureSchema,
+  type CashClosureDto,
 } from './dto/pos.dto.js';
 import { PosService } from './pos.service.js';
 
@@ -88,6 +90,26 @@ export class PosController {
   }
 
   // ─── Uzávěrka ──────────────────────────────────────────────────────────
+
+  /** GET /admin/pos/cash-day?date=YYYY-MM-DD — tržby dne podle metody + uložená uzávěrka. */
+  @Get('cash-day')
+  async cashDay(@CurrentUser() user: AccessTokenPayload, @Query('date') date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) {
+      throw new BadRequestException({
+        error: { code: 'INVALID_DATE', message: 'date musí být YYYY-MM-DD.' },
+      });
+    }
+    return { data: await this.svc.cashDay(user.tenantId, user.sub, user.role, date) };
+  }
+
+  @Post('cash-closures')
+  @HttpCode(201)
+  async closeCashDay(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body(new ZodValidationPipe(CashClosureSchema)) dto: CashClosureDto,
+  ) {
+    return { data: await this.svc.closeCashDay(user.tenantId, user.sub, user.role, dto) };
+  }
 
   @Get('report')
   async report(

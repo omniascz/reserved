@@ -2,7 +2,7 @@
 // withRlsContext s aktuální tenant_id a rolí, takže RLS izoluje tenant.
 
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { type AppRole, type TenantContext } from '@reserved/rls-multitenancy';
 import { DbService } from '../db/db.service.js';
@@ -192,6 +192,10 @@ export class ServicesService {
             sortOrder: dto.sortOrder,
             isOnline: dto.isOnline,
             defaultOnlineMeetingUrl: dto.defaultOnlineMeetingUrl ?? null,
+            metadata: {
+              ...(dto.priceType && { priceType: dto.priceType }),
+              ...(dto.bookingWindow && { bookingWindow: dto.bookingWindow }),
+            },
           })
           .returning();
         return row;
@@ -232,6 +236,17 @@ export class ServicesService {
           ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl } : {}),
           ...(dto.isPublic !== undefined ? { isPublic: dto.isPublic } : {}),
           ...(dto.depositPercent !== undefined ? { depositPercent: dto.depositPercent } : {}),
+          // Klíče v metadata měnit jednotlivě (ostatní metadata zůstanou).
+          ...(dto.priceType !== undefined || dto.bookingWindow !== undefined
+            ? {
+                metadata: sql`coalesce(${schema.services.metadata}, '{}'::jsonb) || ${JSON.stringify(
+                  {
+                    ...(dto.priceType !== undefined && { priceType: dto.priceType }),
+                    ...(dto.bookingWindow !== undefined && { bookingWindow: dto.bookingWindow }),
+                  },
+                )}::jsonb`,
+              }
+            : {}),
           // Kapacita: explicitní hodnota, jinak (při změně archetypu) default archetypu.
           ...(dto.capacity !== undefined
             ? { capacity: dto.capacity }

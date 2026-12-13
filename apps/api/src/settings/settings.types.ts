@@ -40,6 +40,22 @@ export const BookingRulesSchema = z.object({
    * klientů (no-show level high); spolehliví platí bez zálohy. Diferenciátor.
    */
   dynamicDepositByRisk: z.boolean().default(false),
+  /** Last-minute sleva: rezervace začínající do X hodin od teď (online). null = vypnuto. */
+  lastMinute: z
+    .object({
+      hoursBefore: z.number().int().min(1).max(72),
+      percent: z.number().int().min(1).max(90),
+    })
+    .nullable()
+    .default(null),
+  /** Early bird sleva: rezervace aspoň X dní dopředu (online). null = vypnuto. */
+  earlyBird: z
+    .object({
+      daysBefore: z.number().int().min(1).max(365),
+      percent: z.number().int().min(1).max(90),
+    })
+    .nullable()
+    .default(null),
 });
 
 export type BookingRules = z.infer<typeof BookingRulesSchema>;
@@ -68,6 +84,10 @@ export const NotificationSettingsSchema = z.object({
   primaryChannel: z.enum(['email', 'sms']).default('email'),
   /** Zda připomínat i přes SMS (pokud klient má telefon). */
   smsEnabled: z.boolean().default(false),
+  /** Narozeninové přání zákazníkům se souhlasem s nabídkami (worker birthdays). */
+  birthdayGreetings: z.boolean().default(false),
+  /** „Čas na další návštěvu": kolik dní po poslední návštěvě poslat pozvánku. 0 = vypnuto. */
+  rebookReminderDays: z.number().int().min(0).max(365).default(0),
 });
 
 export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;

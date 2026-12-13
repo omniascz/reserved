@@ -155,6 +155,14 @@ export class SavedCardsService {
         error: { code: 'CUSTOMER_NOT_FOUND', message: 'Zákazník nenalezen.' },
       });
     }
+    if (!customer.email) {
+      throw new BadRequestException({
+        error: {
+          code: 'CUSTOMER_EMAIL_REQUIRED',
+          message: 'Uložení karty vyžaduje e-mail zákazníka.',
+        },
+      });
+    }
     // Má-li zákazník ve Stripe už kartu, další se připojí ke stejnému účtu.
     const existing = (await this.activeCards(input.tenantId, input.customerId))[0];
     const res = await this.stripe.createCardSetup(

@@ -3,6 +3,7 @@ import { AvailabilityModule } from '../availability/availability.module.js';
 import { BookingsModule } from '../bookings/bookings.module.js';
 import { ClassSessionsModule } from '../class-sessions/class-sessions.module.js';
 import { ReviewsModule } from '../reviews/reviews.module.js';
+import { DepositsModule } from '../deposits/deposits.module.js';
 import { VouchersModule } from '../vouchers/vouchers.module.js';
 import { IntakeModule } from '../intake/intake.module.js';
 import { SmartModule } from '../smart/smart.module.js';
@@ -29,6 +30,7 @@ import { PublicController } from './public.controller.js';
     SmartModule,
     ReferralsModule,
     ChallengesModule,
+    DepositsModule,
   ],
   controllers: [PublicController],
 })

@@ -26,6 +26,7 @@ import { CreditPacksService } from '../credit-packs/credit-packs.service.js';
 import { extractMeetingSettings, type MeetingSettings } from '../settings/settings.types.js';
 import type { CreateSeriesDto } from './dto/series.dto.js';
 import { seriesOccurrence } from './occurrence.js';
+import { employeeServiceTerms } from '../employees/employee-service-terms.js';
 import { cancelPendingBookingNotifications } from '../email/booking-notifications.js';
 
 const MANAGE_ROLES: AppRole[] = ['owner', 'manager', 'employee', 'receptionist'];
@@ -75,7 +76,7 @@ export class SeriesService {
       serviceId: string;
       employeeId: string;
       startsAt: string;
-      frequency: 'weekly' | 'biweekly' | 'monthly';
+      frequency: CreateSeriesDto['frequency'];
       occurrences: number;
       customerNote?: string | null;
     },
@@ -96,6 +97,14 @@ export class SeriesService {
     if (!cust) {
       throw new NotFoundException({
         error: { code: 'CUSTOMER_NOT_FOUND', message: 'Zákazník nenalezen.' },
+      });
+    }
+    if (!cust.email && !cust.phone) {
+      throw new BadRequestException({
+        error: {
+          code: 'CUSTOMER_CONTACT_REQUIRED',
+          message: 'Opakovaná rezervace vyžaduje e-mail, nebo telefon zákazníka.',
+        },
       });
     }
     const fullDto: CreateSeriesDto = {
@@ -170,7 +179,7 @@ export class SeriesService {
       const { id: customerId } = await this.customers.findOrCreate(tx, tenantId, {
         firstName,
         lastName,
-        email: dto.customerEmail,
+        email: dto.customerEmail ?? null,
         phone: dto.customerPhone ?? null,
       });
 
@@ -197,6 +206,8 @@ export class SeriesService {
 
       // 4. Záznam série
       const firstStart = new Date(dto.startsAt);
+      // Délka a cena u konkrétního holiče (vlastní nastavení má přednost).
+      const terms = await employeeServiceTerms(tx, dto.employeeId, service);
       const [series] = await tx
         .insert(schema.bookingSeries)
         .values({
@@ -204,7 +215,7 @@ export class SeriesService {
           serviceId: dto.serviceId,
           employeeId: dto.employeeId,
           customerName: dto.customerName,
-          customerEmail: dto.customerEmail,
+          customerEmail: dto.customerEmail ?? null,
           customerPhone: dto.customerPhone ?? null,
           frequency: dto.frequency,
           startsAt: firstStart,
@@ -220,7 +231,7 @@ export class SeriesService {
 
       for (let i = 0; i < dto.occurrences; i++) {
         const startsAt = seriesOccurrence(firstStart, dto.frequency, i, timezone);
-        const endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000);
+        const endsAt = new Date(startsAt.getTime() + terms.durationMinutes * 60_000);
         const bufferStartsAt = new Date(startsAt.getTime() - service.bufferBeforeMinutes * 60_000);
         const bufferEndsAt = new Date(endsAt.getTime() + service.bufferAfterMinutes * 60_000);
         const refCode = generateReferenceCode();
@@ -240,14 +251,14 @@ export class SeriesService {
                 seriesId: series!.id,
                 customerId,
                 customerName: dto.customerName,
-                customerEmail: dto.customerEmail,
+                customerEmail: dto.customerEmail ?? null,
                 customerPhone: dto.customerPhone ?? null,
                 startsAt,
                 endsAt,
                 bufferStartsAt,
                 bufferEndsAt,
                 status: 'confirmed',
-                pricePaidHellers: service.priceHellers,
+                pricePaidHellers: terms.priceHellers,
                 currency: service.currency,
                 customerNote: dto.customerNote ?? null,
                 referenceCode: refCode,
@@ -276,22 +287,48 @@ export class SeriesService {
         }
       }
 
-      // 6. Souhrnný e-mail (jedna zpráva za celou sérii).
+      // 6. Souhrnná zpráva (jedna za celou sérii): e-mail, bez e-mailu SMS.
       if (created.length > 0) {
-        const lines = created.map((c, idx) => `${idx + 1}. ${c.startsAt.toISOString()}`).join('\n');
-        await tx.insert(schema.notifications).values({
-          tenantId,
-          channel: 'email',
-          templateCode: 'booking_series_confirmed',
-          recipient: dto.customerEmail,
-          subject: `Potvrzení série termínů — ${service.name}`,
-          body:
-            `Dobrý den,\n\npotvrzujeme sérii ${created.length} termínů (${service.name}):\n` +
-            `${lines}\n\nTěšíme se na vás.`,
-          status: 'pending',
-          scheduledAt: new Date(),
-          metadata: { kind: 'series', seriesId: series!.id },
+        const fmt = new Intl.DateTimeFormat('cs-CZ', {
+          timeZone: timezone,
+          day: 'numeric',
+          month: 'numeric',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
         });
+        const lines = created.map((c, idx) => `${idx + 1}. ${fmt.format(c.startsAt)}`).join('\n');
+        if (dto.customerEmail) {
+          await tx.insert(schema.notifications).values({
+            tenantId,
+            channel: 'email',
+            templateCode: 'booking_series_confirmed',
+            recipient: dto.customerEmail,
+            subject: `Potvrzení série termínů — ${service.name}`,
+            body:
+              `Dobrý den,\n\npotvrzujeme sérii ${created.length} termínů (${service.name}):\n` +
+              `${lines}\n\nTěšíme se na vás.`,
+            status: 'pending',
+            scheduledAt: new Date(),
+            metadata: { kind: 'series', seriesId: series!.id },
+          });
+        } else if (dto.customerPhone) {
+          // ASCII text = levnější SMS (bez diakritiky víc znaků v jedné zprávě).
+          const first = fmt.format(created[0]!.startsAt);
+          await tx.insert(schema.notifications).values({
+            tenantId,
+            channel: 'sms',
+            templateCode: 'booking_series_confirmed',
+            recipient: dto.customerPhone,
+            subject: null,
+            body: `Potvrzujeme ${created.length} opakovanych terminu (${service.name}), prvni ${first}.`
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, ''),
+            status: 'pending',
+            scheduledAt: new Date(),
+            metadata: { kind: 'series', seriesId: series!.id },
+          });
+        }
       }
 
       return {

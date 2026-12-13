@@ -4,7 +4,7 @@
 
 import { addDaysToDate, addMonthsToDate, toLocalParts, toUtc } from '../common/local-time.js';
 
-export type SeriesFrequency = 'weekly' | 'biweekly' | 'monthly';
+export type SeriesFrequency = 'weekly' | 'biweekly' | 'triweekly' | 'fourweekly' | 'monthly';
 
 /**
  * Začátek `index`-tého výskytu (0 = první termín). Hodina zůstává stejná
@@ -21,6 +21,8 @@ export function seriesOccurrence(
   let date: string;
   if (frequency === 'weekly') date = addDaysToDate(local.date, 7 * index);
   else if (frequency === 'biweekly') date = addDaysToDate(local.date, 14 * index);
+  else if (frequency === 'triweekly') date = addDaysToDate(local.date, 21 * index);
+  else if (frequency === 'fourweekly') date = addDaysToDate(local.date, 28 * index);
   else date = addMonthsToDate(local.date, index);
   return toUtc(date, local.time, timezone);
 }

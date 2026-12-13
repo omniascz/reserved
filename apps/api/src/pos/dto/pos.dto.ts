@@ -34,5 +34,21 @@ export const CreateSaleSchema = z.object({
   paymentMethod: z.enum(posPaymentMethods),
   note: z.string().max(1000).optional().nullable(),
   items: z.array(SaleItemSchema).min(1).max(100),
+  /** Placená rezervace (pokladna z kalendáře) — po zaplacení se dokončí. */
+  bookingId: z.string().uuid().optional().nullable(),
+  /** Sleva z položek v haléřích. */
+  discountHellers: z.number().int().min(0).max(100_000_000).default(0),
+  /** Spropitné v haléřích (mimo tržbu). */
+  tipHellers: z.number().int().min(0).max(100_000_000).default(0),
+  tipEmployeeId: z.string().uuid().optional().nullable(),
 });
+
+export const CashClosureSchema = z.object({
+  /** Den uzávěrky YYYY-MM-DD (místní čas provozovny). */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  openingFloatHellers: z.number().int().min(0).max(100_000_000).default(0),
+  countedCashHellers: z.number().int().min(0).max(100_000_000),
+  note: z.string().max(1000).optional().nullable(),
+});
+export type CashClosureDto = z.infer<typeof CashClosureSchema>;
 export type CreateSaleDto = z.infer<typeof CreateSaleSchema>;

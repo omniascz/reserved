@@ -66,9 +66,21 @@ export class VouchersService {
       recipientName?: string | null;
       recipientEmail?: string | null;
       purchaserEmail: string;
-      methodType: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
+      /** Bez metody = první zapnutá online metoda salonu. */
+      methodType?: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
+      /** Kam se zákazník vrátí z platební brány (jinak admin APP_URL). */
+      returnUrl?: string;
     },
   ) {
+    const methodType = dto.methodType ?? (await this.payments.firstOnlineMethod(tenantId));
+    if (!methodType) {
+      throw new BadRequestException({
+        error: {
+          code: 'PAYMENTS_NOT_CONNECTED',
+          message: 'Salon zatím nepřijímá online platby.',
+        },
+      });
+    }
     // 1. Vytvoř voucher pending_payment.
     const voucher = await this.dbService.withRlsContext(serviceContext(tenantId), async (tx) => {
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -103,13 +115,15 @@ export class VouchersService {
     const base = process.env.APP_URL ?? 'http://localhost:4002';
     const checkout = await this.payments.createCheckoutSystem({
       tenantId,
-      methodType: dto.methodType,
+      methodType,
       amountHellers: dto.valueHellers,
       currency: dto.currency,
       description: `Dárkový poukaz ${voucher.code}`,
       customerEmail: dto.purchaserEmail,
-      successUrl: `${base}/payment/success`,
-      cancelUrl: `${base}/payment/cancel`,
+      successUrl: dto.returnUrl
+        ? `${dto.returnUrl}?zaplaceno=${voucher.code}`
+        : `${base}/payment/success`,
+      cancelUrl: dto.returnUrl ?? `${base}/payment/cancel`,
     });
 
     // 3. Naváž platbu na voucher (webhook ho pak aktivuje).

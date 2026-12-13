@@ -13,6 +13,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ReferralsService } from '../referrals/referrals.service.js';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { Public } from '../auth/decorators/public.decorator.js';
@@ -27,7 +28,7 @@ const SelfSeriesSchema = z.object({
   serviceId: z.string().uuid(),
   employeeId: z.string().uuid(),
   startsAt: z.string().datetime(),
-  frequency: z.enum(['weekly', 'biweekly', 'monthly']),
+  frequency: z.enum(['weekly', 'biweekly', 'triweekly', 'fourweekly', 'monthly']),
   occurrences: z.number().int().min(2).max(52),
   customerNote: z.string().max(2000).optional().nullable(),
 });
@@ -51,6 +52,7 @@ export class PortalMeController {
     @Inject(ContentService) private readonly content: ContentService,
     @Inject(SeriesService) private readonly series: SeriesService,
     @Inject(SavedCardsService) private readonly cards: SavedCardsService,
+    @Inject(ReferralsService) private readonly referrals: ReferralsService,
   ) {}
 
   private requireAuth(req: Request): { tenantId: string; customerId: string } {
@@ -66,6 +68,13 @@ export class PortalMeController {
   async getProfile(@Req() req: Request): Promise<{ data: unknown }> {
     const { tenantId, customerId } = this.requireAuth(req);
     return { data: await this.me.getProfile(tenantId, customerId) };
+  }
+
+  /** Můj doporučovací kód (vytvoří se při prvním otevření) + počet doporučení. */
+  @Get('referral')
+  async getReferral(@Req() req: Request): Promise<{ data: unknown }> {
+    const { tenantId, customerId } = this.requireAuth(req);
+    return { data: await this.referrals.codeForCustomer(tenantId, customerId) };
   }
 
   /** Self-service: klient si založí opakovanou rezervaci („držím si úterý 18:00"). */

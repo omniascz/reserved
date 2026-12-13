@@ -34,6 +34,18 @@ export class ReportsController {
     };
   }
 
+  /** GET /admin/reports/finance?from&to — tržby podle metody, DPH, zrušení, spropitné. */
+  @Get('finance')
+  async finance(
+    @CurrentUser() user: AccessTokenPayload,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return {
+      data: await this.svc.finance(user.tenantId, user.sub, user.role, parseFilters(from, to)),
+    };
+  }
+
   @Get('emails')
   async emails(
     @CurrentUser() user: AccessTokenPayload,

@@ -15,7 +15,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '@reserved/db';
 import { serviceContext } from '@reserved/rls-multitenancy';
 import { z } from 'zod';
@@ -32,7 +32,13 @@ import {
   type JoinClassSessionDto,
 } from '../class-sessions/dto/class-session.dto.js';
 import { ReviewsService } from '../reviews/reviews.service.js';
-import { SubmitReviewSchema, type SubmitReviewDto } from '../reviews/dto/review.dto.js';
+import { DepositsService } from '../deposits/deposits.service.js';
+import {
+  SubmitReviewByTokenSchema,
+  SubmitReviewSchema,
+  type SubmitReviewByTokenDto,
+  type SubmitReviewDto,
+} from '../reviews/dto/review.dto.js';
 import { ReferralsService } from '../referrals/referrals.service.js';
 import { ChallengesService } from '../challenges/challenges.service.js';
 import { VouchersService } from '../vouchers/vouchers.service.js';
@@ -42,11 +48,15 @@ import { SmartService } from '../smart/smart.service.js';
 import { RespondConfirmationSchema, type RespondConfirmationDto } from '../smart/dto/smart.dto.js';
 import { DrizzleTenantLookup } from '../tenant/tenant-lookup.service.js';
 import { randomBytes } from 'node:crypto';
+import { employeeServiceTerms } from '../employees/employee-service-terms.js';
+import { resolveAddons } from '../services/addons.js';
 
 const HoldSchema = z.object({
   serviceId: z.string().uuid(),
   employeeId: z.string().uuid(),
   startsAt: z.string().datetime(),
+  /** Zvolené doplňky služby (prodlouží termín a přičtou cenu). */
+  addonIds: z.array(z.string().uuid()).max(10).optional(),
 });
 
 @Controller('public/:slug')
@@ -64,6 +74,7 @@ export class PublicController {
     @Inject(ReferralsService) private readonly referrals: ReferralsService,
     @Inject(ChallengesService) private readonly challenges: ChallengesService,
     @Inject(EmailVerificationService) private readonly verification: EmailVerificationService,
+    @Inject(DepositsService) private readonly deposits: DepositsService,
   ) {}
 
   /** GET /api/v1/public/:slug — info o tenant (název + theme + currency, timezone). */
@@ -107,6 +118,12 @@ export class PublicController {
           color: schema.services.color,
           imageUrl: schema.services.imageUrl,
           capacity: schema.services.capacity,
+          priceType: sql<
+            'fixed' | 'from' | 'free'
+          >`coalesce(${schema.services.metadata}->>'priceType', 'fixed')`,
+          addons: sql<
+            { id: string; name: string; extraMinutes: number; extraPriceHellers: number }[]
+          >`coalesce((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'extraMinutes', a.extra_minutes, 'extraPriceHellers', a.extra_price_hellers) ORDER BY a.sort_order, a.name) FROM service_addons a WHERE a.service_id = services.id AND a.is_active), '[]'::json)`,
         })
         .from(schema.services)
         .where(
@@ -170,31 +187,22 @@ export class PublicController {
         })
         .from(schema.employees);
 
-      const query = branchId
-        ? baseQuery
-            .innerJoin(
-              schema.employeeBranches,
-              eq(schema.employees.id, schema.employeeBranches.employeeId),
-            )
-            .where(
-              and(
-                eq(schema.employees.tenantId, tenant.id),
-                eq(schema.employees.isPublic, true),
-                eq(schema.employees.isActive, true),
-                eq(schema.employees.acceptsOnlineBookings, true),
-                isNull(schema.employees.deletedAt),
-                eq(schema.employeeBranches.branchId, branchId),
-              ),
-            )
-        : baseQuery.where(
-            and(
-              eq(schema.employees.tenantId, tenant.id),
-              eq(schema.employees.isPublic, true),
-              eq(schema.employees.isActive, true),
-              eq(schema.employees.acceptsOnlineBookings, true),
-              isNull(schema.employees.deletedAt),
-            ),
-          );
+      // Pracovník bez přiřazené pobočky patří k výchozí pobočce (stejně jako
+      // u rezervace) — ve widgetu se proto ukazuje u každé pobočky. Dřív
+      // filtr pobočky schoval všechny holiče založené v administraci.
+      const query = baseQuery.where(
+        and(
+          eq(schema.employees.tenantId, tenant.id),
+          eq(schema.employees.isPublic, true),
+          eq(schema.employees.isActive, true),
+          eq(schema.employees.acceptsOnlineBookings, true),
+          isNull(schema.employees.deletedAt),
+          branchId
+            ? sql`(NOT EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.employee_id = ${schema.employees.id})
+                OR EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.employee_id = ${schema.employees.id} AND eb.branch_id = ${branchId}))`
+            : undefined,
+        ),
+      );
 
       const rows = await query.orderBy(
         asc(schema.employees.sortOrder),
@@ -214,8 +222,15 @@ export class PublicController {
     @Query('serviceId') serviceId: string,
     @Query('date') date: string,
     @Query('employeeId') employeeId?: string,
+    @Query('addonIds') addonIdsRaw?: string,
   ) {
     const tenant = await this.resolveTenant(slug);
+    const addonIds = (addonIdsRaw ?? '').split(',').filter(Boolean);
+    if (addonIds.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException({
+        error: { code: 'ADDON_INVALID', message: 'addonIds musí být UUID oddělená čárkou.' },
+      });
+    }
     if (!serviceId || !/^[0-9a-f-]{36}$/i.test(serviceId)) {
       throw new BadRequestException({
         error: { code: 'INVALID_SERVICE_ID', message: 'serviceId je povinné a musí být UUID.' },
@@ -236,12 +251,16 @@ export class PublicController {
       return rows[0]?.timezone ?? 'Europe/Prague';
     });
 
+    const extra = await this.dbService.withRlsContext(serviceContext(tenant.id), (tx) =>
+      resolveAddons(tx, tenant.id, serviceId, addonIds),
+    );
     const data = await this.availability.query({
       tenantId: tenant.id,
       serviceId,
       date,
       employeeId: employeeId ?? null,
       timezone: tenantTz,
+      extraMinutes: extra.minutes,
     });
     return { data };
   }
@@ -297,6 +316,9 @@ export class PublicController {
   ) {
     const tenant = await this.resolveTenant(slug);
     await this.assertTenantCanAcceptBookings(tenant.id);
+    const addons = await this.dbService.withRlsContext(serviceContext(tenant.id), (tx) =>
+      resolveAddons(tx, tenant.id, dto.serviceId, dto.addonIds),
+    );
 
     // Termín musí být jeden z těch, které by nabídla dostupnost — dřív
     // hlídala jen DB proti překryvu, takže přímým voláním API šlo zamknout
@@ -306,6 +328,7 @@ export class PublicController {
       serviceId: dto.serviceId,
       employeeId: dto.employeeId,
       startsAt: new Date(dto.startsAt),
+      extraMinutes: addons.minutes,
     });
 
     return this.dbService.withRlsContext(serviceContext(tenant.id), async (tx) => {
@@ -358,8 +381,11 @@ export class PublicController {
       }
 
       // 3. Spočítej časy
+      const terms = await employeeServiceTerms(tx, dto.employeeId, service);
       const startsAt = new Date(dto.startsAt);
-      const endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000);
+      const endsAt = new Date(
+        startsAt.getTime() + (terms.durationMinutes + addons.minutes) * 60_000,
+      );
       const bufferStartsAt = new Date(startsAt.getTime() - service.bufferBeforeMinutes * 60_000);
       const bufferEndsAt = new Date(endsAt.getTime() + service.bufferAfterMinutes * 60_000);
       const expiresAt = new Date(Date.now() + 10 * 60_000); // 10 min TTL
@@ -381,6 +407,7 @@ export class PublicController {
             expiresAt,
             sessionToken,
             status: 'active',
+            addons: addons.items,
           })
           .returning();
 
@@ -391,6 +418,8 @@ export class PublicController {
             startsAt: hold!.startsAt,
             endsAt: hold!.endsAt,
             expiresAt: hold!.expiresAt,
+            /** Cena u zvoleného zaměstnance (může se lišit od ceny služby). */
+            priceHellers: terms.priceHellers + addons.priceHellers,
           },
         };
       } catch (err) {
@@ -422,6 +451,13 @@ export class PublicController {
     const tenant = await this.resolveTenant(slug);
     await this.assertTenantCanAcceptBookings(tenant.id);
     const booking = await this.bookings.confirmFromHold(tenant.id, dto);
+    // Záloha: odkaz na platební bránu, když ji služba chce a salon má online platby.
+    const widgetBase = (process.env.WIDGET_BASE_URL ?? 'http://localhost:4004').replace(/\/$/, '');
+    const deposit = await this.deposits.depositForPublicBooking(
+      tenant.id,
+      booking.id,
+      `${widgetBase}/${slug}?zaloha=${booking.referenceCode}`,
+    );
     return {
       data: {
         id: booking.id,
@@ -433,6 +469,7 @@ export class PublicController {
         serviceId: booking.serviceId,
         priceHellers: booking.pricePaidHellers,
         currency: booking.currency,
+        deposit,
       },
     };
   }
@@ -533,6 +570,37 @@ export class PublicController {
     };
   }
 
+  /** GET /api/v1/public/:slug/reviews/by-token/:token — stránka hodnocení z e-mailu. */
+  @Public()
+  @Get('reviews/by-token/:token')
+  async reviewInfoByToken(
+    @Param('slug') slug: string,
+    @Param('token', ParseUUIDPipe) token: string,
+  ) {
+    const tenant = await this.resolveTenant(slug);
+    return { data: await this.reviews.infoByToken(tenant.id, token) };
+  }
+
+  /** POST /api/v1/public/:slug/reviews/by-token/:token — odeslání hodnocení z e-mailu. */
+  @Public()
+  @Post('reviews/by-token/:token')
+  @HttpCode(201)
+  async submitReviewByToken(
+    @Param('slug') slug: string,
+    @Param('token', ParseUUIDPipe) token: string,
+    @Body(new ZodValidationPipe(SubmitReviewByTokenSchema)) dto: SubmitReviewByTokenDto,
+  ) {
+    const tenant = await this.resolveTenant(slug);
+    const review = await this.reviews.submitByToken(tenant.id, token, dto);
+    return {
+      data: {
+        status: review.status,
+        boostToGoogle: review.boostToGoogle,
+        googleReviewUrl: review.googleReviewUrl,
+      },
+    };
+  }
+
   /** GET /api/v1/public/:slug/reviews?serviceId=… — publikované recenze + průměr. */
   @Public()
   @Get('reviews')
@@ -626,9 +694,10 @@ export class PublicController {
           recipientName: z.string().max(200).optional().nullable(),
           recipientEmail: z.string().email().max(255).optional().nullable(),
           purchaserEmail: z.string().email().max(255),
+          // Bez metody vybere server první zapnutou online metodu salonu.
           methodType: z
             .enum(['stripe', 'gopay', 'mock', 'comgate', 'thepay', 'payu', 'gpwebpay'])
-            .default('mock'),
+            .optional(),
         }),
       ),
     )
@@ -638,11 +707,17 @@ export class PublicController {
       recipientName?: string | null;
       recipientEmail?: string | null;
       purchaserEmail: string;
-      methodType: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
+      methodType?: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
     },
   ) {
     const tenant = await this.resolveTenant(slug);
-    return { data: await this.vouchers.purchaseOnline(tenant.id, dto) };
+    const widgetBase = (process.env.WIDGET_BASE_URL ?? 'http://localhost:4004').replace(/\/$/, '');
+    return {
+      data: await this.vouchers.purchaseOnline(tenant.id, {
+        ...dto,
+        returnUrl: `${widgetBase}/${slug}/poukaz`,
+      }),
+    };
   }
 
   // ─── Intake formuláře (sprint 10.10) ────────────────────────────────

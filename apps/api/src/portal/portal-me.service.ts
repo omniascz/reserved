@@ -285,7 +285,8 @@ export class PortalMeService {
     }
 
     // Pozdní storno s politikou „náhradový kredit" → vydej náhradu.
-    if (outcome.issueMakeup) {
+    // Náhrada se páruje podle e-mailu — rezervace bez e-mailu ji dostat nemůže.
+    if (outcome.issueMakeup && result.booking.customerEmail) {
       try {
         await this.makeup.issueForCancel(tenantId, {
           customerId: result.booking.customerId,
@@ -388,8 +389,11 @@ export class PortalMeService {
           .limit(1);
         if (!service) throw new Error('Service not found');
 
+        // Přesun drží délku rezervace (může být vlastní u zaměstnance nebo upravená adminem).
         const newStartsAt = new Date(dto.newStartsAt);
-        const newEndsAt = new Date(newStartsAt.getTime() + service.durationMinutes * 60_000);
+        const newEndsAt = new Date(
+          newStartsAt.getTime() + (booking.endsAt.getTime() - booking.startsAt.getTime()),
+        );
         const newBufferStartsAt = new Date(
           newStartsAt.getTime() - service.bufferBeforeMinutes * 60_000,
         );
@@ -549,6 +553,19 @@ export class PortalMeService {
             .limit(1)
         : [null];
 
+      if (!booking.customerEmail) {
+        await this.reminders.smsInsteadOfEmail({
+          tenantId,
+          bookingId: booking.id,
+          phone: booking.customerPhone,
+          templateCode,
+          tenantName,
+          serviceName: svc?.name ?? '',
+          startsAt: booking.startsAt,
+          referenceCode: booking.referenceCode,
+        });
+        return;
+      }
       await this.email.enqueue({
         tenantId,
         templateCode,

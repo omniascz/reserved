@@ -1,4 +1,5 @@
 import { PaymentsModule } from '../payments/payments.module.js';
+import { ReferralsModule } from '../referrals/referrals.module.js';
 import { CalendarsModule } from '../calendars/calendars.module.js';
 import { AvailabilityModule } from '../availability/availability.module.js';
 import { Module } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { PortalGuard } from './portal.guard.js';
 @Module({
   imports: [
     DbModule,
+    ReferralsModule,
     EmailModule,
     AuthModule,
     CreditPacksModule,

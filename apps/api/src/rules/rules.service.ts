@@ -76,6 +76,8 @@ export class RulesService implements OnModuleInit {
       const subjectTpl = (config.subject as string) ?? 'Notifikace z rezervace';
       const bodyTpl = String(config.body ?? '');
 
+      // Pravidlo bez vlastní adresy a zákazník bez e-mailu → není komu psát.
+      if (!to) return { action: 'send_email', status: 'skipped', message: 'No e-mail.' };
       try {
         await this.email.enqueue({
           tenantId: ctx.tenantId,
@@ -186,7 +188,7 @@ export class RulesService implements OnModuleInit {
       try {
         if (result.method === 'saved_card' && result.alreadyCharged) {
           // nic — o stržení už zákazník ví
-        } else {
+        } else if (ctx.payload.customerEmail) {
           await this.email.enqueue({
             tenantId: ctx.tenantId,
             templateCode: 'custom',

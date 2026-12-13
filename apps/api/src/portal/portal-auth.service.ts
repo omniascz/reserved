@@ -240,6 +240,8 @@ export class PortalAuthService {
         .where(eq(schema.tenants.id, tenantId))
         .limit(1);
 
+      // Do portálu se přihlašuje e-mailem — zákazník bez něj sem nedojde.
+      if (!customer.email) return;
       await this.email.enqueue({
         tenantId,
         templateCode: 'password_set_confirm',

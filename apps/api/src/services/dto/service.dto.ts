@@ -44,6 +44,18 @@ export const CreateServiceSchema = z.object({
   isOnline: z.boolean().default(false),
   /** Default URL (např. Zoom room) — kopíruje se do booking.onlineMeetingUrl. */
   defaultOnlineMeetingUrl: z.string().url().max(2000).optional().nullable(),
+  /** Zobrazení ceny: pevná, „od“ (konečná se určí na místě), zdarma. */
+  priceType: z.enum(['fixed', 'from', 'free']).optional(),
+  /** Kdy jde službu rezervovat (ISO dny 1–7, čas HH:MM). null = kdykoli v pracovní době. */
+  bookingWindow: z
+    .object({
+      days: z.array(z.number().int().min(1).max(7)).max(7),
+      from: z.string().regex(/^\d{2}:\d{2}$/),
+      to: z.string().regex(/^\d{2}:\d{2}$/),
+    })
+    .refine((w) => w.from < w.to, 'Čas „od“ musí být před „do“.')
+    .nullable()
+    .optional(),
 });
 export type CreateServiceDto = z.infer<typeof CreateServiceSchema>;
 

@@ -125,6 +125,25 @@ export class PaymentsService {
    * dárkového voucheru apod.). NEPOUŽÍVAT pro admin platby (tam je createCheckout
    * s kontrolou role).
    */
+  /** První zapnutá online platební metoda salonu (ČR primárně GoPay), nebo null. */
+  async firstOnlineMethod(
+    tenantId: string,
+  ): Promise<'gopay' | 'comgate' | 'stripe' | 'thepay' | 'payu' | 'gpwebpay' | 'mock' | null> {
+    const methods = await this.dbService.withRlsContext({ tenantId, role: 'service' }, (tx) =>
+      tx
+        .select({ methodType: schema.paymentMethods.methodType })
+        .from(schema.paymentMethods)
+        .where(
+          and(
+            eq(schema.paymentMethods.tenantId, tenantId),
+            eq(schema.paymentMethods.isEnabled, true),
+          ),
+        ),
+    );
+    const order = ['gopay', 'comgate', 'stripe', 'thepay', 'payu', 'gpwebpay', 'mock'] as const;
+    return order.find((m) => methods.some((x) => x.methodType === m)) ?? null;
+  }
+
   async createCheckoutSystem(input: {
     tenantId: string;
     methodType: 'stripe' | 'gopay' | 'mock' | 'comgate' | 'thepay' | 'payu' | 'gpwebpay';
@@ -132,6 +151,8 @@ export class PaymentsService {
     currency: string;
     description: string;
     customerEmail?: string;
+    customerId?: string;
+    bookingId?: string;
     successUrl: string;
     cancelUrl: string;
   }): Promise<{ paymentId: string; checkoutUrl: string }> {
@@ -408,7 +429,7 @@ export class PaymentsService {
       currency: booking.currency,
       description: `Storno/no-show poplatek — rezervace ${booking.referenceCode}`,
       customerId: booking.customerId ?? undefined,
-      customerEmail: booking.customerEmail,
+      customerEmail: booking.customerEmail ?? undefined,
       bookingId: booking.id,
       successUrl: `${base}/payment/success`,
       cancelUrl: `${base}/payment/cancel`,

@@ -452,4 +452,104 @@ export class ReportsService {
       };
     });
   }
+
+  // ─── Finance (C5): tržby podle metody, DPH, zrušení/nedostavení, spropitné ──
+
+  async finance(tenantId: string, userId: string, role: AppRole, f: ReportFilters) {
+    assertCanView(role);
+    return this.dbService.withRlsContext(ctxFor(tenantId, userId, role), async (tx) => {
+      const rows = <T>(r: unknown) => r as T[];
+      // Raw SQL: Date by ovladač poslal jako text, kterému Postgres nerozumí → ISO.
+      const fromIso = f.from.toISOString();
+      const toIso = f.to.toISOString();
+      // Pokladna (pos_sales) + platby mimo pokladnu (online brány, zaznamenané platby).
+      const byMethod = rows<{ source: string; method: string; count: number; total: number }>(
+        await tx.execute(sql`
+          SELECT 'pos' AS source, payment_method AS method, count(*)::int AS count,
+                 coalesce(sum(total_hellers), 0)::int AS total
+          FROM pos_sales
+          WHERE tenant_id = ${tenantId} AND created_at >= ${fromIso}::timestamptz AND created_at < ${toIso}::timestamptz
+          GROUP BY payment_method
+          UNION ALL
+          SELECT 'payments', method_type, count(*)::int, coalesce(sum(amount_hellers), 0)::int
+          FROM payments
+          WHERE tenant_id = ${tenantId} AND status = 'succeeded'
+            AND coalesce(paid_at, created_at) >= ${fromIso}::timestamptz AND coalesce(paid_at, created_at) < ${toIso}::timestamptz
+          GROUP BY method_type
+          ORDER BY 1, 2`),
+      );
+      // DPH z účtenek: sleva účtenky se rozpočítá poměrem na položky; ceny jsou s DPH.
+      const vat = rows<{ rate: number; gross: number; base: number; vat: number }>(
+        await tx.execute(sql`
+          WITH lines AS (
+            SELECT i.vat_rate AS rate,
+                   i.line_total_hellers::numeric * s.total_hellers
+                     / nullif(s.total_hellers + s.discount_hellers, 0) AS gross
+            FROM pos_sale_items i JOIN pos_sales s ON s.id = i.sale_id
+            WHERE s.tenant_id = ${tenantId} AND s.created_at >= ${fromIso}::timestamptz AND s.created_at < ${toIso}::timestamptz
+          )
+          SELECT rate::int AS rate,
+                 round(sum(gross))::int AS gross,
+                 round(sum(gross / (1 + rate / 100.0)))::int AS base,
+                 (round(sum(gross)) - round(sum(gross / (1 + rate / 100.0))))::int AS vat
+          FROM lines WHERE gross IS NOT NULL
+          GROUP BY rate ORDER BY rate DESC`),
+      );
+      const lost = rows<{ status: string; count: number; value: number }>(
+        await tx.execute(sql`
+          SELECT status, count(*)::int AS count, coalesce(sum(price_paid_hellers), 0)::int AS value
+          FROM bookings
+          WHERE tenant_id = ${tenantId} AND status IN ('cancelled', 'no_show')
+            AND starts_at >= ${fromIso}::timestamptz AND starts_at < ${toIso}::timestamptz
+          GROUP BY status`),
+      );
+      const reasons = rows<{ reason: string; count: number }>(
+        await tx.execute(sql`
+          SELECT coalesce(nullif(trim(cancelled_reason), ''), 'bez udání důvodu') AS reason, count(*)::int AS count
+          FROM bookings
+          WHERE tenant_id = ${tenantId} AND status = 'cancelled'
+            AND starts_at >= ${fromIso}::timestamptz AND starts_at < ${toIso}::timestamptz
+          GROUP BY 1 ORDER BY 2 DESC LIMIT 20`),
+      );
+      const tips = rows<{ employeeId: string | null; name: string; tips: number; count: number }>(
+        await tx.execute(sql`
+          SELECT s.tip_employee_id AS "employeeId",
+                 coalesce(e.display_name, e.first_name || ' ' || e.last_name, 'nepřiřazeno') AS name,
+                 sum(s.tip_hellers)::int AS tips, count(*)::int AS count
+          FROM pos_sales s LEFT JOIN employees e ON e.id = s.tip_employee_id
+          WHERE s.tenant_id = ${tenantId} AND s.tip_hellers > 0
+            AND s.created_at >= ${fromIso}::timestamptz AND s.created_at < ${toIso}::timestamptz
+          GROUP BY 1, 2 ORDER BY 3 DESC`),
+      );
+      const [totals] = rows<{ discounts: number; tips: number }>(
+        await tx.execute(sql`
+          SELECT coalesce(sum(discount_hellers), 0)::int AS discounts, coalesce(sum(tip_hellers), 0)::int AS tips
+          FROM pos_sales
+          WHERE tenant_id = ${tenantId} AND created_at >= ${fromIso}::timestamptz AND created_at < ${toIso}::timestamptz`),
+      );
+      return {
+        from: f.from.toISOString(),
+        to: f.to.toISOString(),
+        byMethod,
+        revenueHellers: byMethod.reduce((s, r) => s + r.total, 0),
+        discountsHellers: totals?.discounts ?? 0,
+        tipsHellers: totals?.tips ?? 0,
+        vat,
+        cancellations: {
+          cancelled: lost.find((l) => l.status === 'cancelled') ?? {
+            status: 'cancelled',
+            count: 0,
+            value: 0,
+          },
+          noShow: lost.find((l) => l.status === 'no_show') ?? {
+            status: 'no_show',
+            count: 0,
+            value: 0,
+          },
+          reasons,
+        },
+        tips,
+      };
+    });
+  }
 }
