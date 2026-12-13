@@ -120,6 +120,10 @@ services:
       DATABASE_APP_URL: ${DATABASE_APP_URL:?}
       # Musí se shodovat s APP_URL API — jinak odkazy v připomínkách míří jinam.
       APP_URL: https://app.${BASE_DOMAIN}
+      # Portál — odkaz na odhlášení v marketingových zprávách (kampaně, narozeniny, další návštěva).
+      PORTAL_URL: https://portal.${BASE_DOMAIN}
+      # Widget — odkaz „rezervovat znovu“ v pozvánce na další návštěvu.
+      WIDGET_URL: https://widget.${BASE_DOMAIN}
       SMTP_HOST: ${SMTP_HOST:?}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_USER: ${SMTP_USER:-}

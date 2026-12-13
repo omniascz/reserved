@@ -631,6 +631,62 @@
       "when": 1792745119355,
       "tag": "0089_calendar_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797173394223,
+      "tag": "0090_email_nepovinny",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797180863311,
+      "tag": "0091_serie_bez_emailu",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797182974125,
+      "tag": "0092_hold_doplnky",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797183241420,
+      "tag": "0093_cekaci_listina",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797183641742,
+      "tag": "0094_smeny_vyjimky",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797184638020,
+      "tag": "0095_pokladna_rezervace",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797184855737,
+      "tag": "0096_slevove_kody",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797185749067,
+      "tag": "0097_kontaktni_zpravy",
+      "breakpoints": true
     }
   ]
 }

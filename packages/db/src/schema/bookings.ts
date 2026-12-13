@@ -81,7 +81,8 @@ export const bookings = pgTable(
     customerId: uuid('customer_id'),
     /** Údaje zákazníka — kopie pro audit i kdyby user smazán. */
     customerName: varchar('customer_name', { length: 200 }).notNull(),
-    customerEmail: varchar('customer_email', { length: 255 }).notNull(),
+    /** Nepovinný, když zákazník zadal telefon (barbershop: rezervace po telefonu). */
+    customerEmail: varchar('customer_email', { length: 255 }),
     customerPhone: varchar('customer_phone', { length: 32 }),
     /** Skutečný čas začátku rezervace (UTC). */
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
@@ -192,6 +193,8 @@ export const slotHolds = pgTable(
     /** Stav: 'active' | 'converted' (proběhla rezervace) | 'released' | 'expired'. */
     status: varchar('status', { length: 32 }).notNull().default('active'),
     convertedToBookingId: uuid('converted_to_booking_id'),
+    /** Zvolené doplňky služby [{id,name,extraMinutes,extraPriceHellers}] — přenesou se do rezervace. */
+    addons: jsonb('addons').notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

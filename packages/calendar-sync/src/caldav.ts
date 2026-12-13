@@ -173,7 +173,7 @@ export function bookingIcs(b: BookingForCalendar): { uid: string; ics: string } 
   const uid = `${RESERVED_UID_PREFIX}${b.id}`;
   const description = [
     `Reference: ${b.referenceCode}`,
-    `Kontakt: ${b.customerEmail}`,
+    b.customerEmail ? `Kontakt: ${b.customerEmail}` : null,
     b.customerPhone ? `Telefon: ${b.customerPhone}` : null,
   ]
     .filter(Boolean)

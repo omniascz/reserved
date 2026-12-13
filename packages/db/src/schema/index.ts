@@ -62,3 +62,6 @@ export * from './service-periods.js';
 export * from './table-reservations.js';
 export * from './table-reservation-tables.js';
 export * from './table-combinations.js';
+export * from './booking-waitlist.js';
+export * from './contact-messages.js';
+export * from './promo-codes.js';

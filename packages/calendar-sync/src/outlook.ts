@@ -210,7 +210,7 @@ function eventBody(b: BookingForCalendar) {
       contentType: 'text',
       content: [
         `Reference: ${b.referenceCode}`,
-        `Kontakt: ${b.customerEmail}`,
+        b.customerEmail ? `Kontakt: ${b.customerEmail}` : null,
         b.customerPhone ? `Telefon: ${b.customerPhone}` : null,
       ]
         .filter(Boolean)

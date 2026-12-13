@@ -87,7 +87,8 @@ export interface Action {
 export interface BookingEventPayload {
   bookingId: string;
   customerId: string | null;
-  customerEmail: string;
+  /** null = zákazník zadal jen telefon. */
+  customerEmail: string | null;
   customerName: string;
   serviceId: string;
   serviceName?: string;

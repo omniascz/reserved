@@ -16,7 +16,7 @@ export const appointmentRecords = pgTable(
     bookingId: uuid('booking_id').notNull(),
     customerId: uuid('customer_id'),
     customerName: varchar('customer_name', { length: 200 }).notNull(),
-    customerEmail: varchar('customer_email', { length: 255 }).notNull(),
+    customerEmail: varchar('customer_email', { length: 255 }),
     /** Kdo ošetření provedl. */
     employeeId: uuid('employee_id'),
     /** Co se provedlo (může vidět i klient v portálu). */
